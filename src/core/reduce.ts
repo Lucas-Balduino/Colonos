@@ -318,6 +318,7 @@ function nextTurn(state: GameState): void {
   state.playedDevThisTurn = false;
   state.tradeOffers = [];
   state.offersThisTurn = 0;
+  state.turnOffers = [];
   for (const card of currentPlayer(state).devCards) card.playable = true;
 }
 
@@ -443,6 +444,7 @@ function apply(state: GameState, action: Action): void {
       if (!hasAtLeast(p.resources, action.give)) throw new RuleError("cannot-afford", "Você não tem o que oferece.");
       const id = `t${state.offerSeq++}`;
       state.offersThisTurn = (state.offersThisTurn ?? 0) + 1;
+      state.turnOffers = [...(state.turnOffers ?? []), { give: cloneResources(action.give), want: cloneResources(action.want) }];
       const responses = freshResponses(state, p.id, action.want);
       log(state, `${p.name} ofereceu ${listaRecursos(action.give)} por ${listaRecursos(action.want)}.`, p.id);
       // nobody holds what it asks for: the offer closes before anyone is bothered
@@ -708,7 +710,7 @@ export function createGame(opts: CreateGameOptions): GameState {
   const deck = makeDevDeck(rng);
   rng = deck.rng;
 
-  const players: Player[] = opts.players.map((p, i) => ({
+  let players: Player[] = opts.players.map((p, i) => ({
     id: p.id ?? `p${i + 1}`,
     name: p.name,
     color: p.color || COLORS[i]!,
@@ -723,6 +725,11 @@ export function createGame(opts: CreateGameOptions): GameState {
     citiesLeft: 4,
     roadsLeft: 15,
   }));
+  if (opts.shuffleOrder) {
+    const order = shuffle(players, rng);
+    players = order.items;
+    rng = order.rng;
+  }
 
   return {
     board,
@@ -735,6 +742,7 @@ export function createGame(opts: CreateGameOptions): GameState {
     tradeOffers: [],
     offerSeq: 0,
     offersThisTurn: 0,
+    turnOffers: [],
     longestRoadPlayerId: null,
     largestArmyPlayerId: null,
     turnNumber: 0,

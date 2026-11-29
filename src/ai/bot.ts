@@ -159,18 +159,47 @@ function surplus(player: Player, goal: Goal): ResourceMap {
   return out;
 }
 
-function leaderId(state: GameState, except?: PlayerId): PlayerId | null {
-  let best: PlayerId | null = null;
-  let bestVp = -1;
-  for (const p of state.players) {
-    if (p.id === except) continue;
-    const vp = visibleVictoryPoints(p, state.longestRoadPlayerId, state.largestArmyPlayerId) + p.devCards.length * 0.3;
-    if (vp > bestVp) {
-      best = p.id;
-      bestVp = vp;
-    }
+function totalPips(state: GameState, player: Player): number {
+  const prod = production(state, player);
+  return RESOURCES.reduce((n, r) => n + prod[r], 0);
+}
+
+/**
+ * How threatening a rival looks from public information only: visible points
+ * first, then hidden cards, expected production, cards in hand. Seat order
+ * never decides who is ahead.
+ */
+function threat(state: GameState, player: Player): number[] {
+  return [
+    visibleVictoryPoints(player, state.longestRoadPlayerId, state.largestArmyPlayerId) + player.devCards.length * 0.3,
+    totalPips(state, player),
+    countResources(player.resources),
+    player.devCards.length,
+  ];
+}
+
+function compareLists(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d;
   }
-  return best;
+  return 0;
+}
+
+/** Rivals of `me`, most threatening first. A full tie goes to whoever plays next after `me`. */
+function rivalsByThreat(state: GameState, me: PlayerId): Player[] {
+  const n = state.players.length;
+  const mine = state.players.findIndex((p) => p.id === me);
+  const after = (p: Player) => (state.players.indexOf(p) - mine + n) % n;
+  return state.players
+    .filter((p) => p.id !== me)
+    .map((p) => ({ p, t: threat(state, p) }))
+    .sort((a, b) => compareLists(b.t, a.t) || after(a.p) - after(b.p))
+    .map((x) => x.p);
+}
+
+export function leaderId(state: GameState, except: PlayerId): PlayerId | null {
+  return rivalsByThreat(state, except)[0]?.id ?? null;
 }
 
 function vp(state: GameState, player: Player): number {
@@ -244,20 +273,42 @@ export function staleBotOffer(state: GameState, isBot: BotSeat = seatIsBot): Act
   return { type: "CANCEL_TRADE", playerId: actor.id, offerId: offer.id };
 }
 
+function sameMap(a: ResourceMap, b: ResourceMap): boolean {
+  return RESOURCES.every((r) => a[r] === b[r]);
+}
+
+/**
+ * One offer toward the goal. An offer already made this turn never comes back
+ * unchanged: after a refusal the bot sweetens it (2 for 1), asks for another
+ * resource, gives another one, or stops offering for the turn.
+ */
 function proposeTrade(state: GameState, player: Player, goal: Goal): Action | null {
   if ((state.offersThisTurn ?? 0) >= 2 || state.tradeOffers.length > 0) return null;
   const need = missing(player.resources, GOAL_COST[goal]);
   if (countResources(need) === 0 || countResources(need) > 2) return null;
   const spare = surplus(player, goal);
-  const wantRes = RESOURCES.find((r) => need[r] > 0);
+  const wants = RESOURCES.filter((r) => need[r] > 0);
   // Offer what we have most of, never what the goal needs.
-  const giveRes = [...RESOURCES].filter((r) => spare[r] > 0).sort((a, b) => spare[b] - spare[a])[0];
-  if (!wantRes || !giveRes) return null;
-  const give = emptyResources();
-  const want = emptyResources();
-  want[wantRes] = 1;
-  give[giveRes] = spare[giveRes] >= 3 && (state.offersThisTurn ?? 0) > 0 ? 2 : 1;
-  return { type: "OFFER_TRADE", playerId: player.id, give, want };
+  const gives = RESOURCES.filter((r) => spare[r] > 0).sort((a, b) => spare[b] - spare[a]);
+  const made = state.turnOffers ?? [];
+  const candidates: Array<[Resource, Resource, number]> = [];
+  for (const w of wants.slice(0, 1)) {
+    for (const g of gives.slice(0, 1)) {
+      candidates.push([w, g, 1]);
+      if (spare[g] >= 3) candidates.push([w, g, 2]);
+    }
+  }
+  for (const w of wants.slice(1)) if (gives[0]) candidates.push([w, gives[0], 1]);
+  for (const g of gives.slice(1)) if (wants[0]) candidates.push([wants[0], g, 1]);
+  for (const [w, g, n] of candidates) {
+    const give = emptyResources();
+    const want = emptyResources();
+    want[w] = 1;
+    give[g] = n;
+    if (made.some((o) => sameMap(o.give, give) && sameMap(o.want, want))) continue;
+    return { type: "OFFER_TRADE", playerId: player.id, give, want };
+  }
+  return null;
 }
 
 // ---------- the turn ----------
@@ -282,9 +333,13 @@ function pickBankTrade(state: GameState, player: Player, goal: Goal, legal: Acti
 }
 
 function robberMove(state: GameState, player: Player, legal: Action[]): Action {
-  const leader = leaderId(state, player.id);
+  const ranked = rivalsByThreat(state, player.id);
+  const leader = ranked[0]?.id ?? null;
+  // Equal scores go to the more threatening victim, never to the lower seat.
+  const rank = (id: PlayerId | undefined) => (id ? ranked.findIndex((p) => p.id === id) : ranked.length);
   let best = legal[0]!;
   let bestScore = -Infinity;
+  let bestRank = Infinity;
   for (const a of legal) {
     if (a.type !== "MOVE_ROBBER") continue;
     const hex = state.board.hexes[a.hexId]!;
@@ -301,8 +356,10 @@ function robberMove(state: GameState, player: Player, legal: Action[]): Action {
       const victim = state.players.find((p) => p.id === a.stealFrom)!;
       score += 2 + countResources(victim.resources) * 0.4 + (a.stealFrom === leader ? 2 : 0);
     }
-    if (score > bestScore) {
+    const r = rank(a.stealFrom);
+    if (score > bestScore + 1e-9 || (Math.abs(score - bestScore) <= 1e-9 && r < bestRank)) {
       bestScore = score;
+      bestRank = r;
       best = a;
     }
   }
@@ -349,7 +406,8 @@ function playDevCard(state: GameState, player: Player, goal: Goal, legal: Action
     let bestValue = 2;
     for (const a of monopoly) {
       if (a.type !== "PLAY_MONOPOLY") continue;
-      const held = state.players.filter((p) => p.id !== player.id).reduce((n, p) => n + p.resources[a.resource], 0);
+      // Public info only: every card not in the bank or our hand is with a rival.
+      const held = Math.max(0, 19 - state.bank[a.resource] - player.resources[a.resource]);
       const value = held + need[a.resource] * 1.5;
       if (value > bestValue) {
         bestValue = value;
@@ -453,8 +511,11 @@ export function chooseBotAction(state: GameState, playerId: PlayerId): Action | 
   if (phase === "discard") return discard(player, goal, legal);
   if (phase === "moveRobber") return robberMove(state, player, legal);
   if (phase === "steal") {
-    const leader = leaderId(state, player.id);
-    return legal.find((a) => a.type === "STEAL" && a.from === leader) ?? legal[0]!;
+    for (const rival of rivalsByThreat(state, player.id)) {
+      const steal = legal.find((a) => a.type === "STEAL" && a.from === rival.id && countResources(rival.resources) > 0);
+      if (steal) return steal;
+    }
+    return legal[0]!;
   }
   if (phase === "roll") {
     const knight = legal.find((a) => a.type === "PLAY_KNIGHT");
@@ -465,8 +526,11 @@ export function chooseBotAction(state: GameState, playerId: PlayerId): Action | 
   // Main phase. An open offer of ours comes first.
   const mine = state.tradeOffers.find((o) => o.from === playerId);
   if (mine) {
-    const confirm = legal.find((a) => a.type === "CONFIRM_TRADE" && a.offerId === mine.id);
-    if (confirm) return confirm;
+    // Several accepted: help the least threatening one, not the lowest seat.
+    for (const rival of rivalsByThreat(state, playerId).reverse()) {
+      const confirm = legal.find((a) => a.type === "CONFIRM_TRADE" && a.offerId === mine.id && a.with === rival.id);
+      if (confirm) return confirm;
+    }
     const waiting = Object.values(mine.responses).some((r) => r === "pending");
     if (waiting) return null; // the table is still answering
     return { type: "CANCEL_TRADE", playerId, offerId: mine.id };

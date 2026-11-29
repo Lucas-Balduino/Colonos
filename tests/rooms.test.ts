@@ -131,22 +131,27 @@ describe("salas online", () => {
 
   it("um bot assume a vez de quem caiu, e devolve quando a pessoa volta", async () => {
     const { url } = await startServer({ autopilotMs: 60 });
-    const { a, b, ja } = await twoPlayerRoom(url);
+    const { a, b, ja, jb } = await twoPlayerRoom(url);
     a.send({ type: "start" });
-    await a.waitFor(isView);
-    // Ana starts the setup and drops before placing anything.
-    a.ws.close();
-    const later = await b.waitFor(
-      (m) => isView(m) && m.view.players.find((p) => p.id === ja.playerId)!.settlementCount > 0,
+    const first = (await a.waitFor(isView)) as View;
+    await b.waitFor(isView);
+    // The play order is drawn, so the person who plays first among the two
+    // drops before placing anything; the other one watches.
+    const order = first.view.players.map((p) => p.id);
+    const anaFirst = order.indexOf(ja.playerId) < order.indexOf(jb.playerId);
+    const [gone, watcher, seat, name] = anaFirst ? [a, b, ja, "Ana"] : [b, a, jb, "Bia"];
+    gone.ws.close();
+    const later = await watcher.waitFor(
+      (m) => isView(m) && m.view.players.find((p) => p.id === seat.playerId)!.settlementCount > 0,
     );
-    expect((later as View).view.presence?.[ja.playerId]).toBe("autopilot");
-    expect((later as View).view.log.some((l) => l.text.includes("Um bot joga por Ana"))).toBe(true);
+    expect((later as View).view.presence?.[seat.playerId]).toBe("autopilot");
+    expect((later as View).view.log.some((l) => l.text.includes(`Um bot joga por ${name}`))).toBe(true);
 
     const back = new Client(url);
     await back.open();
-    back.send({ type: "join", code: ja.code, name: "Ana", token: ja.token });
+    back.send({ type: "join", code: seat.code, name, token: seat.token });
     const v = await back.waitFor(isView);
-    expect(v.view.presence?.[ja.playerId]).toBe("online");
+    expect(v.view.presence?.[seat.playerId]).toBe("online");
   });
 
   it("a mesma mesa aberta em outra aba fecha a antiga", async () => {

@@ -123,6 +123,8 @@ export interface GameState {
   offerSeq: number;
   /** Offers made by the current player this turn (missing in old saves). */
   offersThisTurn?: number;
+  /** What the current player offered this turn, in order (missing in old saves). */
+  turnOffers?: Array<{ give: ResourceMap; want: ResourceMap }>;
   longestRoadPlayerId: PlayerId | null;
   largestArmyPlayerId: PlayerId | null;
   turnNumber: number;
@@ -260,4 +262,6 @@ export interface CreateGameOptions {
   }>;
   setup?: "beginner" | "random";
   seed?: number;
+  /** Draw the play order from the seed. Ids and colors stay with their players. */
+  shuffleOrder?: boolean;
 }

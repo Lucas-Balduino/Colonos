@@ -348,6 +348,7 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
       room.state = createGame({
         setup: room.setup,
         seed: (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0,
+        shuffleOrder: true,
         players: room.seats.map((s) => ({ id: s.id, name: s.name, color: s.color, isBot: s.isBot })),
       });
       broadcast(room);

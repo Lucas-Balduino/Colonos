@@ -7,7 +7,11 @@ import { RESOURCES, type GameState } from "../src/core/types.ts";
 const games = Number(process.argv[2] ?? 50);
 const rounds: number[] = [];
 const wins = new Map<number, number>();
+const winsByPlayer = new Map<number, number>();
+const robbed = [0, 0, 0, 0];
 let trades = 0;
+let offers = 0;
+let repeats = 0;
 let failures = 0;
 
 function invariants(s: GameState): string | null {
@@ -28,6 +32,7 @@ for (let g = 1; g <= games; g++) {
   let s = createGame({
     seed: g * 7919,
     setup: g % 2 ? "random" : "beginner",
+    shuffleOrder: true,
     players: [0, 1, 2, 3].map((i) => ({ name: `Bot${i}`, color: "", isBot: true })),
   });
   let steps = 0;
@@ -35,6 +40,13 @@ for (let g = 1; g <= games; g++) {
     const a = nextBotAction(s) ?? staleBotOffer(s);
     if (!a) { console.log(`jogo ${g}: travou em ${s.phase.type}`); failures++; break; }
     if (a.type === "CONFIRM_TRADE") trades++;
+    if (a.type === "OFFER_TRADE") {
+      offers++;
+      const same = (x: typeof a.give, y: typeof a.give) => RESOURCES.every((res) => x[res] === y[res]);
+      if ((s.turnOffers ?? []).some((o) => same(o.give, a.give) && same(o.want, a.want))) repeats++;
+    }
+    const victim = a.type === "STEAL" ? a.from : a.type === "MOVE_ROBBER" ? a.stealFrom : undefined;
+    if (victim) robbed[s.players.findIndex((p) => p.id === victim)]! += 1;
     const r = reduce(s, a);
     if (!r.ok) { console.log(`jogo ${g}: ação ilegal ${a.type}: ${r.error.message}`); failures++; break; }
     s = r.state;
@@ -46,10 +58,15 @@ for (let g = 1; g <= games; g++) {
     rounds.push(s.turnNumber);
     const seat = s.players.findIndex((p) => p.id === (s.phase as { winner: string }).winner);
     wins.set(seat, (wins.get(seat) ?? 0) + 1);
+    const who = Number(s.players[seat]!.name.slice(3));
+    winsByPlayer.set(who, (winsByPlayer.get(who) ?? 0) + 1);
   } else if (steps >= 20000) { console.log(`jogo ${g}: não terminou (rodada ${s.turnNumber})`); failures++; }
 }
 rounds.sort((a, b) => a - b);
 const median = rounds[Math.floor(rounds.length / 2)];
 console.log(`${rounds.length}/${games} terminaram. Rodadas: mediana ${median}, mín ${rounds[0]}, máx ${rounds.at(-1)}`);
-console.log(`Vitórias por assento: ${[0, 1, 2, 3].map((i) => wins.get(i) ?? 0).join(" / ")}. Trocas entre jogadores: ${trades}`);
+const per = (m: Map<number, number>) => [0, 1, 2, 3].map((i) => m.get(i) ?? 0).join(" / ");
+console.log(`Vitórias por posição na ordem: ${per(wins)}. Por jogador: ${per(winsByPlayer)}`);
+console.log(`Roubos sofridos por posição: ${robbed.join(" / ")}`);
+console.log(`Trocas entre jogadores: ${trades}. Ofertas: ${offers}, repetidas no mesmo turno: ${repeats}`);
 process.exit(failures ? 1 : 0);

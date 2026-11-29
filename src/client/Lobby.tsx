@@ -55,6 +55,7 @@ export function Lobby({
   const solo = (): CreateGameOptions => ({
     setup,
     seed: Date.now() >>> 0,
+    shuffleOrder: true,
     players: [
       { id: "p1", name, color: COLORS[0]!, isBot: false },
       { id: "p2", name: "Marinheiro", color: COLORS[1]!, isBot: true },
@@ -66,6 +67,7 @@ export function Lobby({
   const hotseat = (): CreateGameOptions => ({
     setup,
     seed: Date.now() >>> 0,
+    shuffleOrder: true,
     players: ["Vermelho", "Azul", "Laranja", "Marfim"].slice(0, hotseats).map((n, i) => ({
       id: `p${i + 1}`,
       name: n,
