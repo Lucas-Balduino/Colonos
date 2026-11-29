@@ -1,12 +1,13 @@
 /**
- * Procedural pixel art. `npm run art` rewrites the HUD icons and cards, the
- * board pieces, the sea tile and the lobby poster in public/sprites (the island itself is
+ * Procedural pixel art. `npm run art` rewrites the HUD icons, cards and dice,
+ * the board pieces, the sea tile and the lobby poster in public/sprites (the island itself is
  * painted in the browser for each map). Pass a folder to also write zoomed
  * contact sheets there.
  */
 import { join } from "node:path";
 import { boat, city, ghost, pier, roadTile, settlement, token } from "../src/art/pieces.ts";
 import { seaTile } from "../src/art/sea.ts";
+import { die } from "./art/dice.ts";
 import { card, DEV_ICONS, icon, ICONS, type DevIconName, type IconName } from "./art/icons.ts";
 import { poster } from "./art/poster.ts";
 import { Raster, scaleUp, writeIndexedPng, writePng } from "./art/raster.ts";
@@ -18,6 +19,7 @@ for (const name of Object.keys(ICONS) as IconName[]) {
   writePng(card(name), join(out, `card-${name}.png`));
 }
 for (const name of Object.keys(DEV_ICONS) as DevIconName[]) writePng(card(name), join(out, `card-${name}.png`));
+for (let n = 1; n <= 6; n++) writePng(die(n), join(out, `dice-${n}.png`));
 const FACTIONS = { red: "#c44536", blue: "#2b6cb0", orange: "#d97706", ivory: "#e8e0d0" };
 const pieces: Record<string, Raster> = {};
 // two frames per piece, like the robber: name.png and name-1.png
@@ -51,6 +53,10 @@ if (sheetDir) {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (ic.alpha(x, y)) sheet.set(i * 30 + 2 + x, 2 + y, ic.get(x, y)!);
     for (let y = 0; y < cd.h; y++) for (let x = 0; x < cd.w; x++) if (cd.alpha(x, y)) sheet.set(i * 30 + x + 2, 21 + y, cd.get(x, y)!);
   });
+  for (let n = 1; n <= 6; n++) {
+    const d = die(n);
+    for (let y = 0; y < d.h; y++) for (let x = 0; x < d.w; x++) if (d.alpha(x, y)) sheet.set(sheet.w - (7 - n) * 20 + x, 2 + y, d.get(x, y)!);
+  }
   writePng(scaleUp(sheet, 6), join(sheetDir, "icons.png"));
   const list = Object.values(pieces);
   const pw = list.reduce((n, p) => n + p.w + 6, 0);

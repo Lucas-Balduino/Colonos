@@ -143,14 +143,14 @@ export function Lobby({
             Continuar partida
           </Button>
         ) : null}
-        <header className="text-center">
+        <header className="title-plaque mx-auto w-fit max-w-full px-6 pt-4 pb-3 text-center">
           <img
             src="/sprites/wordmark.png"
             alt="COLONOS"
             className="pixelated mx-auto h-10 w-auto max-w-full drop-shadow-[0_2px_0_#0d0a10] md:h-12"
           />
           <p className="text-gold mt-2 text-xs tracking-[0.38em] uppercase">Ilha das Lanternas</p>
-          <p className="text-parchment mx-auto mt-3 max-w-md text-sm drop-shadow-[0_1px_4px_#0d0a10]">
+          <p className="text-parchment mx-auto mt-2 max-w-md text-sm">
             Funde aldeias, abra estradas e chegue a 10 pontos.
           </p>
         </header>

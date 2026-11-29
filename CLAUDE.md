@@ -7,7 +7,7 @@ Fan game of Catan's base rules in pixel art. Vite + React 19 + TypeScript + Tail
 - `npm run dev` — client on 43123, room server on 43124 (Vite proxies `/ws`).
 - `npm run check` — typecheck, lint, tests, build. Must stay green.
 - `npm run sim -- 50` — 50 bot-only games with rule invariants; prints median rounds and trades.
-- `npm run art` — redraws the HUD icons and cards, the board pieces (houses, cities and their two frames, ghosts, number token, pier, boat, road tiles from `src/art/pieces.ts`), the sea tile and the lobby poster (`scripts/art/`, seeded). Pass a folder to also get zoomed contact sheets. It never touches `robber-0/1.png` or the dice.
+- `npm run art` — redraws the HUD icons, cards and dice (painted with the piece modeler, no outlines), the board pieces (houses, cities and their two frames, ghosts, number token, pier, boat, road tiles from `src/art/pieces.ts`), the sea tile and the lobby poster (`scripts/art/`, seeded). Pass a folder to also get zoomed contact sheets. It never touches `robber-0/1.png`.
 - Dev scenes: `/?cena=fundacao|turno|construir|ladrao-dois-vizinhos|cartas|porto|troca|descarte|fim`.
 
 ## Layout
@@ -27,7 +27,7 @@ Fan game of Catan's base rules in pixel art. Vite + React 19 + TypeScript + Tail
 - Roads are drawn as planks in the owner's color. Build targets: parchment dashes (roads) and rings (intersections).
 - Camera frames the land plus docks, not the sea.
 - The island is one painted world, not tiles: `src/art/world.ts` paints it per map in a Web Worker (`useIslandArt`), 2 texels per world pixel. Biome borders wobble and blend, the coast has its own outline (it only grows past the hexes, so coastal corners stay on land), earth strata show under the south shore, and trees or peaks may lean over neighbors. Props keep clear of the token, corners and road lines. Panels and buttons are blocks with a band of earth under them (`.wood-panel`, `.pixel-btn`).
-- Icons are 16 px and cards 24x34 at native size: show them only at 1x or 2x so pixels stay crisp.
+- Icons are 16 px, cards 24x34 and dice 18x18 at native size: show them only at 1x or 2x so pixels stay crisp.
 - **The robber (`robber-0/1.png`) is the style reference for the whole game** and is never regenerated. Everything on the board follows it: one texel per world pixel, painted large and averaged down (so nearly every pixel is its own color), volume lit from the upper left, hard edges with no outline, muted earth colors, warm lantern glows, and a two-frame idle on the robber's beat (`useIdleBeat`). Pieces are modeled as small 2:1 volumes in `src/art/sculpt.ts`; frame two is `name-1.png`.
 - The island is painted at 2 texels per world pixel with smooth tones (`tone`, not ordered dither), then downsampled to one and graded (`grade`: cooler violet shadows, warmer lights, per-pixel grain).
 - The table plays a soft sea ambience (WebAudio noise plus distant gulls) that starts on the first tap; the speaker button over the zoom controls mutes all sound and is remembered (`colonos-mute`).
