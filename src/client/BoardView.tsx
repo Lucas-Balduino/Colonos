@@ -70,11 +70,59 @@ const ISLAND_EXTENT = (() => {
   return { width: maxX - minX + dock * 2, height: maxY - minY + dock * 2 };
 })();
 
-function computeFit(w: number, h: number): number {
+/** Half the width of a dock's name plaque: the part of a dock that must stay on screen. */
+const PLAQUE_HALF = 15;
+
+/** The board's center: the middle of the hex centers, a little low to leave room for the hint. */
+function boardOrigin(board: Board): { x: number; y: number } {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const h of Object.values(board.hexes)) {
+    const p = pointyHexToPixel(h, HEX_SIZE);
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 + 18 };
+}
+
+/** How far the land and the dock plaques reach west and east of the origin. */
+function sideFrame(board: Board, origin: { x: number; y: number }): { west: number; east: number } {
+  let west = 0;
+  let east = 0;
+  for (const h of Object.values(board.hexes)) {
+    const p = pointyHexToPixel(h, HEX_SIZE);
+    for (let i = 0; i < 6; i++) {
+      const c = hexCorner(p, HEX_SIZE, i);
+      west = Math.max(west, origin.x - c.x);
+      east = Math.max(east, c.x - origin.x);
+    }
+  }
+  for (const port of board.ports) {
+    const a = portAnchor(board, origin, port.edgeId);
+    west = Math.max(west, origin.x - a.x + PLAQUE_HALF);
+    east = Math.max(east, a.x - origin.x + PLAQUE_HALF);
+  }
+  return { west, east };
+}
+
+/** A phone held upright: the island is about as wide as tall, so the width binds. */
+function isUpright(w: number, h: number): boolean {
+  return h > w * 1.25;
+}
+
+function computeFit(w: number, h: number, side: { west: number; east: number }): number {
   if (w < 8 || h < 8) return 1;
-  const raw = Math.min(w / ISLAND_EXTENT.width, h / (ISLAND_EXTENT.height + 56));
+  // Upright, a full dock band on each side only adds sea: frame the land plus the dock
+  // plaques that reach past it, and fit finely (below 1x the 1/16 grid buys nothing).
+  const upright = isUpright(w, h);
+  const width = upright ? side.west + side.east : ISLAND_EXTENT.width;
+  const raw = Math.min(w / width, h / (ISLAND_EXTENT.height + 56));
   // Steps of 1/16 keep the pixel grid even without wasting screen.
-  const stepped = Math.floor(raw * 16) / 16;
+  const stepped = upright && raw < 1 ? Math.floor(raw * 128) / 128 : Math.floor(raw * 16) / 16;
   return Math.min(3, Math.max(0.4, stepped));
 }
 
@@ -213,7 +261,7 @@ export function BoardView({
   const zoomRef = useRef(1);
   const fitRef = useRef(1);
   const nudgeRef = useRef(nudge);
-  const originRef = useRef({ x: 0, y: 0 });
+  const cameraRef = useRef({ x: 0, y: 0 });
   const hoverRef = useRef(hover);
   const armedRef = useRef(armed);
   const tipRef = useRef<HTMLDivElement>(null);
@@ -222,7 +270,11 @@ export function BoardView({
   nudgeRef.current = nudge;
   hoverRef.current = hover;
   armedRef.current = armed;
-  const fit = computeFit(size.w, size.h);
+  const origin = useMemo(() => boardOrigin(view.board), [view.board]);
+  const side = useMemo(() => sideFrame(view.board, origin), [view.board, origin]);
+  const fit = computeFit(size.w, size.h, side);
+  // The camera looks at the origin, shifted upright so the docks on both sides fit evenly.
+  const camera = isUpright(size.w, size.h) ? { x: origin.x + (side.east - side.west) / 2, y: origin.y } : origin;
   const zoom = pinchZoom == null ? Math.min(3, fit * nivel) : Math.min(3, Math.max(fit, pinchZoom));
   const island = useIslandArt(view.board);
   const [muted, setMutedView] = useState(isMuted);
@@ -342,21 +394,7 @@ export function BoardView({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const origin = useMemo(() => {
-    let minX = Infinity,
-      minY = Infinity,
-      maxX = -Infinity,
-      maxY = -Infinity;
-    for (const h of Object.values(view.board.hexes)) {
-      const p = pointyHexToPixel(h, HEX_SIZE);
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
-    }
-    return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 + 18 };
-  }, [view.board]);
-  originRef.current = origin;
+  cameraRef.current = camera;
 
   const sortedVertices = useMemo(() => {
     return Object.values(view.board.vertices).sort((a, b) => {
@@ -492,8 +530,8 @@ export function BoardView({
     const cx = el.clientWidth / 2 + panRef.current.x + nudgeRef.current;
     const cy = el.clientHeight / 2 + panRef.current.y;
     return {
-      x: (localX - cx) / z + originRef.current.x,
-      y: (localY - cy) / z + originRef.current.y,
+      x: (localX - cx) / z + cameraRef.current.x,
+      y: (localY - cy) / z + cameraRef.current.y,
     };
   };
 
@@ -602,8 +640,8 @@ export function BoardView({
       const world = clientToWorld(anchor.x, anchor.y);
       const rect = host.current.getBoundingClientRect();
       setPan({
-        x: anchor.x - rect.left - host.current.clientWidth / 2 - (world.x - originRef.current.x) * newZoom,
-        y: anchor.y - rect.top - host.current.clientHeight / 2 - (world.y - originRef.current.y) * newZoom,
+        x: anchor.x - rect.left - host.current.clientWidth / 2 - (world.x - cameraRef.current.x) * newZoom,
+        y: anchor.y - rect.top - host.current.clientHeight / 2 - (world.y - cameraRef.current.y) * newZoom,
       });
     } else {
       const k = zoomRef.current > 0 ? newZoom / zoomRef.current : 1;
@@ -663,8 +701,8 @@ export function BoardView({
       const next = Math.min(3, Math.max(fitRef.current, pinchRef.current.startZoom * (dist / pinchRef.current.startDist)));
       const rect = host.current.getBoundingClientRect();
       setPan({
-        x: mid.x - rect.left - host.current.clientWidth / 2 - (pinchRef.current.worldX - originRef.current.x) * next,
-        y: mid.y - rect.top - host.current.clientHeight / 2 - (pinchRef.current.worldY - originRef.current.y) * next,
+        x: mid.x - rect.left - host.current.clientWidth / 2 - (pinchRef.current.worldX - cameraRef.current.x) * next,
+        y: mid.y - rect.top - host.current.clientHeight / 2 - (pinchRef.current.worldY - cameraRef.current.y) * next,
       });
       zoomRef.current = next;
       setPinchZoom(next);
@@ -760,7 +798,7 @@ export function BoardView({
       <Application resizeTo={host} background={0x134b6a} antialias={false} roundPixels preference="webgl">
         <AnimClockProvider>
         <pixiContainer x={size.w / 2 + pan.x + nudge} y={size.h / 2 + pan.y} scale={zoom}>
-          <pixiContainer x={-origin.x} y={-origin.y}>
+          <pixiContainer x={-camera.x} y={-camera.y}>
             {textures && island ? <IslandPicture board={view.board} textures={textures} art={island} origin={origin} /> : null}
             {sortedEdges.map((edge) => {
               const a = vertexPos(view.board, edge.vertices[0]);

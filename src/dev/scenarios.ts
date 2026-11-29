@@ -164,6 +164,7 @@ export function buildScenario(name: ScenarioName): GameState {
       { type: "yearOfPlenty", playable: true },
       { type: "monopoly", playable: true },
       { type: "roadBuilding", playable: true },
+      { type: "victory", playable: false },
     ];
     for (const id of ["p2", "p3", "p4"] as const) {
       const bot = player(state, id);
