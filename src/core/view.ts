@@ -46,6 +46,7 @@ export function projectStateFor(state: GameState, viewerId: PlayerId | null): Pu
         devCount: p.devCards.length,
         knightsPlayed: p.knightsPlayed,
         publicVp: visibleVictoryPoints(p, state.longestRoadPlayerId, state.largestArmyPlayerId),
+        hiddenVp: isYou ? p.devCards.filter((c) => c.type === "victory").length : undefined,
         isYou,
         resources: isYou ? p.resources : undefined,
         devCards: isYou ? p.devCards : undefined,

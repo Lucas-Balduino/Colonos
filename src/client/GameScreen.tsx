@@ -169,7 +169,7 @@ export function TableLayout({
       <div className="flex h-16 shrink-0 items-center gap-1 border-t-2 border-[#8a6410] bg-[#1a1520] px-1 md:hidden">
         <ResourceStrip resources={resources} batch={events} viewerId={you?.id ?? null} />
         {primary ? (
-          <Button className="h-11 min-w-0 flex-1 px-2 text-xs" onClick={primary.run}>
+          <Button className="h-11 min-w-0 flex-1 px-2 text-xs leading-tight whitespace-normal" onClick={primary.run}>
             {primary.label}
           </Button>
         ) : (

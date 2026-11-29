@@ -26,7 +26,7 @@ import {
   robberVictims,
 } from "./rules.ts";
 import { refreshAwards } from "./scoring.ts";
-import { actionShapeError, normalizeAction } from "./validate.ts";
+import { actionRefError, actionShapeError, normalizeAction } from "./validate.ts";
 import {
   RESOURCES,
   type Action,
@@ -662,6 +662,8 @@ function normalize(state: GameState): void {
 export function reduce(state: GameState, action: Action): ReduceResult {
   const shapeError = actionShapeError(action);
   if (shapeError) return { ok: false, error: { code: "bad-action", message: shapeError } };
+  const refError = actionRefError(state.board, action);
+  if (refError) return { ok: false, error: { code: "bad-id", message: refError } };
   const events: GameEvent[] = [];
   pendingEvents = events;
   try {

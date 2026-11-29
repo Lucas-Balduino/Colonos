@@ -213,6 +213,8 @@ export interface PublicPlayerView {
   devCount: number;
   knightsPlayed: number;
   publicVp: number;
+  /** Your own hidden victory point cards. Only in your own view. */
+  hiddenVp?: number;
   isYou: boolean;
   resources?: ResourceMap;
   devCards?: DevCard[];

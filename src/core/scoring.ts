@@ -44,8 +44,9 @@ export function longestRoadLength(board: Board, player: Player, players: Player[
   let best = 0;
   const vertices = [...adj.keys()];
   for (const start of vertices) {
+    // A rival's building breaks the road: it may end there, or start there, but not pass through.
     const dfs = (v: string, used: Set<string>): number => {
-      if (opponentVertex.has(v)) return 0;
+      if (used.size > 0 && opponentVertex.has(v)) return 0;
       let max = 0;
       for (const n of adj.get(v) ?? []) {
         if (used.has(n.edge)) continue;

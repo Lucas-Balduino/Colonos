@@ -129,6 +129,16 @@ describe("regras de turno", () => {
     expect(viewB.players.find((p) => p.id === "p2")?.resources).toBeTruthy();
   });
 
+  it("mostra as cartas de ponto escondidas só para o dono", () => {
+    const s = playSetup(fourPlayers());
+    s.players[0]!.devCards.push({ type: "victory", playable: false }, { type: "knight", playable: true });
+    const mine = projectStateFor(s, "p1").players.find((p) => p.id === "p1")!;
+    const theirs = projectStateFor(s, "p2").players.find((p) => p.id === "p1")!;
+    expect(mine.hiddenVp).toBe(1);
+    expect(theirs.hiddenVp).toBeUndefined();
+    expect(theirs.publicVp).toBe(mine.publicVp);
+  });
+
   it("custa 1 madeira e 1 tijolo para estrada no turno principal", () => {
     let s = playSetup(fourPlayers());
     const p = s.players[s.currentPlayerIndex]!;

@@ -860,7 +860,8 @@ export function BoardView({
         </pixiContainer>
         </AnimClockProvider>
       </Application>
-      <div className="absolute right-3 bottom-3 z-10 flex flex-col gap-1.5">
+      {/* The board captures the pointer on press; keep presses here so the buttons get their click. */}
+      <div className="absolute right-3 bottom-3 z-10 flex flex-col gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
         <button
           type="button"
           aria-label={muted ? "Ligar som" : "Desligar som"}

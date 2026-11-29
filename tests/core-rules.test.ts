@@ -97,6 +97,24 @@ describe("ações malformadas não passam pelo motor", () => {
     expect(reduce(s, { type: "NOPE", playerId: "p1" } as never).ok).toBe(false);
     expect(reduce(s, { type: "ROLL" } as never).ok).toBe(false);
   });
+
+  it("recusa ids que não existem no mapa, inclusive nomes do protótipo", () => {
+    const setup = game();
+    const robber = game();
+    robber.phase = { type: "moveRobber", after: "main" };
+    for (const id of ["__proto__", "constructor", "toString", "v999"]) {
+      const actions = [
+        [setup, { type: "PLACE_SETTLEMENT", playerId: "p1", vertexId: id }],
+        [mainPhase(), { type: "BUILD_ROAD", playerId: "p1", edgeId: id }],
+        [robber, { type: "MOVE_ROBBER", playerId: "p1", hexId: id }],
+      ] as const;
+      for (const [state, action] of actions) {
+        const r = reduce(state, action);
+        expect(r.ok, `${action.type} ${id}`).toBe(false);
+        if (!r.ok) expect(r.error.code).toBe("bad-id");
+      }
+    }
+  });
 });
 
 describe("portos", () => {
@@ -162,6 +180,19 @@ describe("maior estrada", () => {
     refreshAwards(s.board, s.players, s);
     expect(longestRoadLength(s.board, s.players[0]!, s.players)).toBe(3);
     expect(s.longestRoadPlayerId).toBeNull();
+  });
+
+  it("conta inteira a estrada que começa e termina em casas rivais", () => {
+    const s = mainPhase();
+    const { edges, vertices } = pathOfEdges(s.board, 5);
+    giveRoads(s, "p1", edges);
+    for (const [vid, owner] of [[vertices[0]!, "p2"], [vertices[5]!, "p3"]] as const) {
+      s.board.vertices[vid]!.building = { type: "settlement", owner };
+      s.players.find((p) => p.id === owner)!.settlements.push(vid);
+    }
+    refreshAwards(s.board, s.players, s);
+    expect(longestRoadLength(s.board, s.players[0]!, s.players)).toBe(5);
+    expect(s.longestRoadPlayerId).toBe("p1");
   });
 
   it("empate mantém com quem já tinha", () => {

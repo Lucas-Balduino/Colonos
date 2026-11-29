@@ -1,4 +1,4 @@
-import { RESOURCES, type Action, type Resource } from "./types.ts";
+import { RESOURCES, type Action, type Board, type Resource } from "./types.ts";
 
 /**
  * Checks the shape of an action before the rules see it. The server receives
@@ -77,6 +77,17 @@ function isResourceMap(value: unknown): boolean {
     const n = value[resource] ?? 0;
     return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 19;
   });
+}
+
+/**
+ * Checks that every board id in the action names a real hex, vertex or edge.
+ * Own keys only: an id like "__proto__" or "toString" must not reach the rules.
+ */
+export function actionRefError(board: Board, action: Action): string | null {
+  if ("vertexId" in action && !Object.hasOwn(board.vertices, action.vertexId)) return "Interseção inválida.";
+  if ("edgeId" in action && !Object.hasOwn(board.edges, action.edgeId)) return "Aresta inválida.";
+  if ("hexId" in action && !Object.hasOwn(board.hexes, action.hexId)) return "Hexágono inválido.";
+  return null;
 }
 
 /** Fills missing resources with zero, so the reducer always sees full maps. */

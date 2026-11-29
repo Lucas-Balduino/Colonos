@@ -219,7 +219,14 @@ function PlayerRow({
         ) : null}
       </div>
       <div className="shrink-0 text-right">
-        <p className="text-gold text-xl leading-none">{player.publicVp}</p>
+        <p className="text-gold text-xl leading-none">
+          {player.publicVp}
+          {player.hiddenVp ? (
+            <span className="ml-0.5 text-xs" title="Cartas de ponto escondidas: só você vê, contam no fim.">
+              +{player.hiddenVp}
+            </span>
+          ) : null}
+        </p>
         <p className="text-muted-foreground text-[9px] uppercase">pontos</p>
       </div>
     </div>
