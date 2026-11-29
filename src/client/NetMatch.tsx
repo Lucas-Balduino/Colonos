@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { GameOver } from "./GameOver.tsx";
 import { TableLayout } from "./GameScreen.tsx";
 import { useNetGame, type NetIntent, type NetLobby } from "./useNetGame.ts";
+import { AutopilotBanner, ClockWarningBanner } from "./TurnClock.tsx";
 
 function roomLink(code: string): string {
   return `${window.location.origin}${window.location.pathname}?sala=${code}`;
@@ -40,6 +41,9 @@ export function NetMatch({ intent, onLeave }: { intent: NetIntent; onLeave: () =
 
   if (net.view) {
     const over = net.view.phase.type === "gameOver";
+    const you = net.view.you;
+    const myClock = net.view.clock && net.view.clock.playerId === you ? net.view.clock : undefined;
+    const autopilot = !over && you !== null && net.view.presence?.[you] === "autopilot";
     return (
       <>
         <TableLayout
@@ -52,6 +56,8 @@ export function NetMatch({ intent, onLeave }: { intent: NetIntent; onLeave: () =
           events={net.events}
         />
         {net.status === "reconnecting" ? <ReconnectBanner /> : null}
+        {myClock && net.status === "online" ? <ClockWarningBanner clock={myClock} /> : null}
+        {autopilot && net.status === "online" ? <AutopilotBanner onBack={net.back} /> : null}
         {over ? (
           <GameOver
             view={net.view}

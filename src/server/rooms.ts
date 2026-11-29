@@ -1,7 +1,7 @@
 import type { WebSocket } from "ws";
 import { createGame, reduce } from "../core/reduce.ts";
 import { projectEventsFor, projectStateFor } from "../core/view.ts";
-import { nextBotAction, staleBotOffer, type BotSeat } from "../ai/bot.ts";
+import { nextBotAction, staleBotOffer, whoseTurn, type BotSeat } from "../ai/bot.ts";
 import type { ClientMsg, ErrorCode, ServerMsg } from "../protocol.ts";
 import type { GameEvent, GameState, PlayerId, Presence } from "../core/types.ts";
 import { parseClientMsg } from "./validate.ts";
@@ -10,6 +10,11 @@ import { parseClientMsg } from "./validate.ts";
  * In-memory rooms. A seat belongs to whoever holds its token, so a reload or
  * a dropped connection can come back to the same seat. A human who stays away
  * during a game is played by a bot until they return.
+ *
+ * A human who stays connected but doesn't play gets a clock whenever someone
+ * else is waiting on them. When it runs out a bot makes that decision for them
+ * (the rest of the turn, the discard, the robber); after a few in a row the bot
+ * keeps the seat until they act again.
  */
 
 export interface RoomOptions {
@@ -23,6 +28,14 @@ export interface RoomOptions {
   /** A room nobody is connected to is deleted after this. */
   idleRoomMs: number;
   heartbeatMs: number;
+  /** Time for a turn's decision (setup placement, roll, the main phase). */
+  turnMs: number;
+  /** Time for a quick decision: a discard, moving the robber, choosing a victim. */
+  quickMs: number;
+  /** The room is warned this long before a clock runs out. */
+  warnMs: number;
+  /** Clocks run out this many times in a row and the bot keeps the seat. */
+  idleStrikes: number;
 }
 
 const DEFAULTS: RoomOptions = {
@@ -32,6 +45,10 @@ const DEFAULTS: RoomOptions = {
   staleOfferMs: 15_000,
   idleRoomMs: 30 * 60_000,
   heartbeatMs: 15_000,
+  turnMs: 90_000,
+  quickMs: 45_000,
+  warnMs: 20_000,
+  idleStrikes: 3,
 };
 
 const COLORS = ["#c44536", "#2b6cb0", "#d97706", "#e8e0d0"];
@@ -46,6 +63,21 @@ interface Seat {
   socket: WebSocket | null;
   autopilot: boolean;
   timer?: ReturnType<typeof setTimeout>;
+  /** The bot plays this seat while the turn has this key (its clock ran out). */
+  standIn?: string;
+  /** Clocks that ran out in a row without the person acting. */
+  strikes: number;
+  /** Valid actions so far; each one restarts the seat's clock. */
+  acted: number;
+}
+
+interface Clock {
+  key: string;
+  playerId: PlayerId;
+  endsAt: number;
+  totalMs: number;
+  timer: ReturnType<typeof setTimeout>;
+  warnTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface Room {
@@ -55,6 +87,9 @@ interface Room {
   seats: Seat[];
   state: GameState | null;
   botTimer?: ReturnType<typeof setTimeout>;
+  clock?: Clock;
+  /** When the bot offer still waiting on people was first seen. */
+  offerSeen?: { id: string; at: number };
   lastActive: number;
   nextSeat: number;
 }
@@ -107,6 +142,13 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
     if (!room.state) return null;
     const view = projectStateFor(room.state, seat.id);
     view.presence = Object.fromEntries(room.seats.map((s) => [s.id, presence(s)]));
+    if (room.clock) {
+      view.clock = {
+        playerId: room.clock.playerId,
+        remainingMs: Math.max(0, room.clock.endsAt - Date.now()),
+        totalMs: room.clock.totalMs,
+      };
+    }
     return { type: "view", view, events: projectEventsFor(events, seat.id), hostId: room.hostId };
   }
 
@@ -115,6 +157,7 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
       broadcastLobby(room);
       return;
     }
+    refreshClock(room);
     for (const seat of room.seats) {
       if (!seat.socket) continue;
       const msg = viewFor(room, seat, events);
@@ -127,8 +170,91 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
   function botSeat(room: Room): BotSeat {
     return (player) => {
       const seat = room.seats.find((s) => s.id === player.id);
-      return Boolean(seat && (seat.isBot || seat.autopilot));
+      return Boolean(seat && (seat.isBot || seat.autopilot || (room.state && seat.standIn === turnKey(room.state))));
     };
+  }
+
+  // ---------- turn clock ----------
+
+  /** One turn (a setup placement counts as one). A stand-in bot plays until it changes. */
+  function turnKey(state: GameState): string {
+    const ph = state.phase;
+    const round = ph.type === "setupSettlement" || ph.type === "setupRoad" ? ph.round : 0;
+    return `${state.turnNumber}:${state.currentPlayerIndex}:${round}`;
+  }
+
+  function quick(state: GameState): boolean {
+    const t = state.phase.type;
+    return t === "discard" || t === "moveRobber" || t === "steal";
+  }
+
+  function stopClock(room: Room): void {
+    if (!room.clock) return;
+    clearTimeout(room.clock.timer);
+    if (room.clock.warnTimer) clearTimeout(room.clock.warnTimer);
+    room.clock = undefined;
+  }
+
+  /**
+   * Starts, keeps or stops the clock after any change. It runs only for a
+   * person someone else is waiting on, and restarts when that person acts or
+   * the decision changes, never because of what others do meanwhile.
+   */
+  function refreshClock(room: Room): void {
+    const state = room.state;
+    if (!state || state.phase.type === "gameOver") return stopClock(room);
+    const key = turnKey(state);
+    for (const s of room.seats) if (s.standIn && s.standIn !== key) s.standIn = undefined;
+    const seat = room.seats.find((s) => s.id === whoseTurn(state));
+    const waiting = room.seats.some((s) => s !== seat && !s.isBot && !s.autopilot && s.socket);
+    if (!seat || seat.isBot || seat.autopilot || seat.standIn || !waiting) return stopClock(room);
+    const clockKey = `${key}:${seat.id}:${state.phase.type}:${seat.acted}`;
+    if (room.clock?.key === clockKey) return;
+    stopClock(room);
+    const totalMs = quick(state) ? o.quickMs : o.turnMs;
+    const clock: Clock = {
+      key: clockKey,
+      playerId: seat.id,
+      endsAt: Date.now() + totalMs,
+      totalMs,
+      timer: setTimeout(() => expire(room, seat, clockKey), totalMs),
+    };
+    if (o.warnMs > 0 && o.warnMs < totalMs) {
+      clock.warnTimer = setTimeout(() => {
+        const msg: ServerMsg = { type: "clockWarning", playerId: seat.id, secondsLeft: Math.round(o.warnMs / 1000) };
+        for (const s of room.seats) send(s.socket, msg);
+      }, totalMs - o.warnMs);
+    }
+    room.clock = clock;
+  }
+
+  function expire(room: Room, seat: Seat, clockKey: string): void {
+    if (room.clock?.key !== clockKey || !room.state) return;
+    stopClock(room);
+    seat.strikes += 1;
+    if (seat.strikes >= o.idleStrikes) {
+      seat.autopilot = true;
+      note(room, `${seat.name} parece ausente. Um bot joga por ${seat.name} até a volta.`, seat.id);
+      passHost(room);
+    } else {
+      seat.standIn = turnKey(room.state);
+      const t = room.state.phase.type;
+      const what =
+        t === "discard" ? "descarta" : t === "moveRobber" || t === "steal" ? "move o ladrão" : "joga a vez";
+      note(room, `O tempo de ${seat.name} acabou. Um bot ${what} por ${seat.name}.`, seat.id);
+    }
+    broadcast(room);
+    scheduleBots(room);
+  }
+
+  /** Any sign of life from the person: the bot hands the seat back. */
+  function present(room: Room, seat: Seat): void {
+    seat.strikes = 0;
+    seat.standIn = undefined;
+    if (!seat.autopilot || !room.state) return;
+    seat.autopilot = false;
+    note(room, `${seat.name} voltou à mesa.`, seat.id);
+    passHost(room);
   }
 
   function scheduleBots(room: Room): void {
@@ -139,6 +265,12 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
     const act = nextBotAction(room.state, isBot);
     const stale = act ? null : staleBotOffer(room.state, isBot);
     if (!act && !stale) return;
+    let wait = o.botDelayMs;
+    if (!act && stale && stale.type === "CANCEL_TRADE") {
+      // Counted once from when the offer appeared, not again after every reply.
+      if (room.offerSeen?.id !== stale.offerId) room.offerSeen = { id: stale.offerId, at: Date.now() };
+      wait = Math.max(0, room.offerSeen.at + o.staleOfferMs - Date.now());
+    }
     room.botTimer = setTimeout(
       () => {
         room.botTimer = undefined;
@@ -151,7 +283,7 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
         broadcast(room, r.events);
         scheduleBots(room);
       },
-      act ? o.botDelayMs : o.staleOfferMs,
+      wait,
     );
   }
 
@@ -175,6 +307,7 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
 
   function closeRoom(room: Room): void {
     if (room.botTimer) clearTimeout(room.botTimer);
+    stopClock(room);
     for (const seat of room.seats) if (seat.timer) clearTimeout(seat.timer);
     rooms.delete(room.code);
   }
@@ -192,6 +325,8 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
     const returning = seat.autopilot;
     seat.socket = ws;
     seat.autopilot = false;
+    // A reconnect alone (it may be automatic) doesn't prove someone is back:
+    // strikes stay, so an idle seat goes back to the bot after one more clock.
     bindings.set(ws, { room, seat });
     room.lastActive = Date.now();
     if (returning) note(room, `${seat.name} voltou à mesa.`, seat.id);
@@ -254,6 +389,8 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
       token: isBot ? undefined : crypto.randomUUID(),
       socket: null,
       autopilot: false,
+      strikes: 0,
+      acted: 0,
     };
     room.seats.push(seat);
     return seat;
@@ -355,12 +492,29 @@ export function createRoomServer(options: Partial<RoomOptions> = {}) {
       return;
     }
 
+    if (msg.type === "back") {
+      if (!room.state) return;
+      present(room, seat);
+      broadcast(room);
+      scheduleBots(room);
+      return;
+    }
+
     if (msg.type === "action") {
       if (!room.state) return fail(ws, "A partida ainda não começou.");
       if (msg.action.playerId !== seat.id) return fail(ws, "Essa jogada é de outra pessoa.");
+      const wasAway = seat.autopilot || Boolean(seat.standIn);
+      present(room, seat);
       const r = reduce(room.state, msg.action);
-      if (!r.ok) return fail(ws, r.error.message);
+      if (!r.ok) {
+        if (wasAway) {
+          broadcast(room);
+          scheduleBots(room);
+        }
+        return fail(ws, r.error.message);
+      }
       room.state = r.state;
+      seat.acted += 1;
       broadcast(room, r.events);
       scheduleBots(room);
     }
