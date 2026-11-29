@@ -19,7 +19,7 @@ import {
 import { isMuted, setMuted, sfx } from "./audio.ts";
 import { FACTION_HEX, PALETTE, shade } from "./theme.ts";
 import { AnimClockProvider, animFrameNow, useAnimFrame, useIdleBeat } from "./anim-clock.tsx";
-import { PIECE_ANCHOR, TOKEN_SIZE } from "../art/pieces.ts";
+import { PIECE_ANCHOR, ROAD_TILE, TOKEN_SIZE } from "../art/pieces.ts";
 import { buildModeCopy, phaseCopy, type BuildMode } from "./copy.ts";
 import { preloadSprites } from "./preload.ts";
 import { useIslandArt, type IslandTexture } from "./useIslandArt.ts";
@@ -40,6 +40,12 @@ const EDGE_PICK_PX = 16;
 const HEX_PICK_PX = 40;
 const PORT_PICK = 18;
 const LEVELS = [1, 1.5, 2, 3] as const;
+/**
+ * Houses, cities, roads and number tokens are drawn a third larger than the
+ * island so they read at a glance. The desktop fits (0.75 at 800x600, 1.5 at
+ * 1440x900) then land each texel on exactly one or two screen pixels.
+ */
+const PIECE_SCALE = 4 / 3;
 
 /** The land plus room for the docks around it. The camera frames this. */
 const ISLAND_EXTENT = (() => {
@@ -803,12 +809,13 @@ export function BoardView({
               const kind = previewCity ? "city" : (v.building?.type ?? "settlement");
               const url = kind === "city" ? citySprite(color) : settlementSprite(color);
               const piece = (
-                <pixiContainer eventMode="none">
+                <pixiContainer scale={PIECE_SCALE} eventMode="none">
                   <pixiContainer scale={0.82} eventMode="none">
                     {v.building ? <LanternGlow seed={p.x * 7 + p.y * 13} big={v.building.type === "city"} /> : null}
                     {ghost || v.building ? <VertexPad /> : null}
-                    {(ghost || cityPick) && !hovered ? <SurveyStakes color={color} /> : null}
+                    {ghost && !hovered ? <SurveyStakes color={color} /> : null}
                   </pixiContainer>
+                  {cityPick && !hovered ? <UpgradeRing /> : null}
                   {(ghost && hovered) || (v.building && !previewCity) || previewCity ? (
                     <PieceSprite
                       textures={textures}
@@ -819,6 +826,7 @@ export function BoardView({
                       alpha={ghost || previewCity ? 0.65 : 1}
                     />
                   ) : null}
+                  {cityPick && !hovered ? <UpgradeArrow phase={Math.round(p.x + p.y) & 1} /> : null}
                 </pixiContainer>
               );
               const drop = v.building ? drops[v.id] : undefined;
@@ -1114,7 +1122,7 @@ function DirtTrack({
       const w = reveal >= 1 ? L : Math.max(1, reveal * L);
       if (texture) {
         if (hovered) {
-          g.rect(x0 - 2, -5.5, w + 4, 11);
+          g.rect(x0 - 2, -7, w + 4, 14);
           g.stroke({ width: 1, color: PALETTE.parchment, alpha: 0.7 });
         }
         return;
@@ -1149,7 +1157,15 @@ function DirtTrack({
     const w = reveal >= 1 ? L : Math.max(1, reveal * L);
     return (
       <pixiContainer eventMode="none">
-        <pixiTilingSprite texture={texture} x={Math.round(x0)} y={-5} width={Math.round(w)} height={10} eventMode="none" />
+        <pixiTilingSprite
+          texture={texture}
+          x={Math.round(x0)}
+          y={(-ROAD_TILE.h * PIECE_SCALE) / 2}
+          scale={PIECE_SCALE}
+          width={Math.round(w / PIECE_SCALE)}
+          height={ROAD_TILE.h}
+          eventMode="none"
+        />
         <pixiGraphics draw={draw} />
       </pixiContainer>
     );
@@ -1277,7 +1293,7 @@ function NumberToken({
 }) {
   const red = value === 6 || value === 8;
   return (
-    <pixiContainer x={x} y={y} eventMode="none">
+    <pixiContainer x={x} y={y} scale={PIECE_SCALE} eventMode="none">
       {texture ? (
         <pixiSprite texture={texture} anchor={{ x: 0.5, y: 15.5 / TOKEN_SIZE.h }} />
       ) : (
@@ -1451,6 +1467,57 @@ function SurveyStakes({ color }: { color: string }) {
       g.fill({ color: mark });
     },
     [color, pulse],
+  );
+  return <pixiGraphics draw={draw} eventMode="none" />;
+}
+
+/** A lantern-gold ring round a house that can become a city, under the house. */
+function UpgradeRing() {
+  const frame = useAnimFrame();
+  const pulse = frame % 12 < 6 ? 0 : 1;
+  const draw = useCallback(
+    (g: PixiGraphics) => {
+      g.clear();
+      g.ellipse(0, 1, 18 + pulse, 10 + pulse);
+      g.fill({ color: 0xffc870, alpha: 0.25 });
+      g.ellipse(0, 1, 18 + pulse, 10 + pulse);
+      g.stroke({ width: 5, color: 0x1a1208, alpha: 0.85 });
+      g.ellipse(0, 1, 18 + pulse, 10 + pulse);
+      g.stroke({ width: 3, color: PALETTE.gold });
+    },
+    [pulse],
+  );
+  return <pixiGraphics draw={draw} eventMode="none" />;
+}
+
+/** Rows of the up arrow over an upgradable house: [x, width] per row, top down. */
+const ARROW_ROWS: Array<[number, number]> = [
+  [-1, 2],
+  [-2, 4],
+  [-3, 6],
+  [-4, 8],
+  [-5, 10],
+  [-2, 4],
+  [-2, 4],
+  [-2, 4],
+];
+
+/** A gold arrow bobbing over the roof on the robber's beat: "this one grows". */
+function UpgradeArrow({ phase }: { phase: number }) {
+  const beat = useIdleBeat(phase);
+  const draw = useCallback(
+    (g: PixiGraphics) => {
+      g.clear();
+      const top = -36 - beat;
+      // dark backing one texel wider all round, then the gold, lit on its upper left
+      ARROW_ROWS.forEach(([x, w], i) => g.rect(x - 1, top + i - 1, w + 2, 3));
+      g.fill({ color: 0x1a1208, alpha: 0.9 });
+      ARROW_ROWS.forEach(([x, w], i) => g.rect(x, top + i, w, 1));
+      g.fill({ color: PALETTE.gold });
+      ARROW_ROWS.forEach(([x], i) => g.rect(x, top + i, 1, 1));
+      g.fill({ color: 0xffe2a0 });
+    },
+    [beat],
   );
   return <pixiGraphics draw={draw} eventMode="none" />;
 }
