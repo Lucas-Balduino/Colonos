@@ -152,6 +152,12 @@ export function TableLayout({
             side="bottom"
             className="max-h-[78vh] overflow-y-auto border-[#8a6410] bg-[#3d2a1f] p-0 pt-8"
             showCloseButton
+            // A sheet still sliding away keeps listening for outside presses; a tap on the bar
+            // (Mesa again) must not close the sheet it is reopening. While the sheet is open the
+            // overlay covers the bar, so this only matters during that exit.
+            onPointerDownOutside={(event) => {
+              if ((event.target as Element | null)?.closest?.("[data-sheet-bar]")) event.preventDefault();
+            }}
           >
             <SheetHeader className="sr-only">
               <SheetTitle>Ações da mesa</SheetTitle>
@@ -173,7 +179,7 @@ export function TableLayout({
           <OfferPanel view={view} youId={you?.id ?? null} onAction={dispatch} />
         </div>
       ) : null}
-      <div className="flex h-16 shrink-0 items-center gap-1 border-t-2 border-[#8a6410] bg-[#1a1520] px-1 md:hidden">
+      <div data-sheet-bar className="flex h-16 shrink-0 items-center gap-1 border-t-2 border-[#8a6410] bg-[#1a1520] px-1 md:hidden">
         <ResourceStrip resources={resources} batch={events} viewerId={you?.id ?? null} />
         {primary ? (
           <Button className="h-11 min-w-0 flex-1 px-2 text-xs leading-tight whitespace-normal" onClick={primary.run}>
