@@ -198,7 +198,7 @@ describe("salas online", () => {
 
 describe("relógio da vez", () => {
   // Long enough that every message lands, short enough for a test.
-  const fast = { turnMs: 150, quickMs: 150, warnMs: 60, autopilotMs: 5000 };
+  const fast = { turnMs: 150, quickMs: 150, warnMs: 60, autopilotMs: 5000, staleOfferMs: 100 };
 
   /** Whoever the table waits on in this view (the shuffle may change who starts). */
   const actor = (v: View) => (v.view.phase.type === "discard" ? v.view.phase.queue[0]! : v.view.currentPlayerId);
@@ -263,8 +263,13 @@ describe("relógio da vez", () => {
     const first = await a.waitFor((m) => isView(m) && Boolean(m.view.clock));
     const id = first.view.clock!.playerId;
     const client = id === ja.playerId ? a : b;
-    const v = client.lastView()!;
-    const place = v.view.legal.find((x) => x.type === "PLACE_SETTLEMENT")!;
+    // The seat order is shuffled, so a bot may have played first: wait for this
+    // player's own view, then drop older views so the next wait sees only new ones.
+    const v = await client.waitFor(
+      (m) => isView(m) && m.view.legal.some((x) => x.type === "PLACE_SETTLEMENT"),
+    );
+    const place = (v as View).view.legal.find((x) => x.type === "PLACE_SETTLEMENT")!;
+    client.clear();
     client.send({ type: "action", action: place });
     const next = await client.waitFor((m) => isView(m) && m.view.phase.type === "setupRoad");
     expect(next.view.clock?.playerId).toBe(id);
