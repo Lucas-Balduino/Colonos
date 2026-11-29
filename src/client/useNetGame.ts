@@ -115,10 +115,16 @@ export function useNetGame(intent: NetIntent) {
         setHostId(msg.hostId);
         setView(null);
       } else if (msg.type === "view") {
+        const clock = msg.view.clock;
+        if (clock) clock.endsAt = Date.now() + clock.remainingMs;
         setView(msg.view);
         setHostId(msg.hostId);
         seqRef.current += 1;
         setEvents({ seq: seqRef.current, events: msg.events ?? [] });
+      } else if (msg.type === "clockWarning") {
+        if (msg.playerId === sessionRef.current?.playerId) {
+          toast.warning(`Faltam ${msg.secondsLeft} s para a sua jogada. Depois disso um bot joga por você.`);
+        }
       } else if (msg.type === "error") {
         if (msg.code === "room-gone" || msg.code === "replaced" || msg.code === "full" || msg.code === "started") {
           if (msg.code !== "replaced") writeNetSession(null);
@@ -179,6 +185,7 @@ export function useNetGame(intent: NetIntent) {
   }, [send]);
 
   const start = useCallback(() => send({ type: "start" }), [send]);
+  const back = useCallback(() => send({ type: "back" }), [send]);
   const dispatch = useCallback(
     (action: Action) => {
       if (wsRef.current?.readyState !== WebSocket.OPEN) {
@@ -200,6 +207,7 @@ export function useNetGame(intent: NetIntent) {
     status,
     goneReason,
     start,
+    back,
     leave,
     dispatch,
   };

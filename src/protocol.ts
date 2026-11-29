@@ -5,6 +5,8 @@ export type ClientMsg =
   | { type: "join"; code: string; name: string; token?: string }
   | { type: "start" }
   | { type: "leave" }
+  /** Take the seat back from the bot after running out of time. */
+  | { type: "back" }
   | { type: "action"; action: Action };
 
 export interface LobbySeat {
@@ -28,4 +30,6 @@ export type ServerMsg =
       players: LobbySeat[];
     }
   | { type: "view"; view: PublicView; events: GameEvent[]; hostId: string }
+  /** Sent to the room shortly before a player's time runs out. */
+  | { type: "clockWarning"; playerId: string; secondsLeft: number }
   | { type: "error"; message: string; code?: ErrorCode };

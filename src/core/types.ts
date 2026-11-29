@@ -243,6 +243,17 @@ export interface PublicView {
   final?: FinalScore[];
   /** Online only: who is connected, who dropped, who a bot plays for. */
   presence?: Record<PlayerId, Presence>;
+  /** Online only: someone at the table is waiting on this player's decision. */
+  clock?: TurnClock;
+}
+
+export interface TurnClock {
+  playerId: PlayerId;
+  /** Time left when the server sent this view. */
+  remainingMs: number;
+  totalMs: number;
+  /** Set by the client on receipt, in its own clock. */
+  endsAt?: number;
 }
 
 export type Presence = "online" | "away" | "autopilot" | "bot";

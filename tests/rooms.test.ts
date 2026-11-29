@@ -195,3 +195,96 @@ describe("salas online", () => {
     expect(v.type).toBe("view");
   });
 });
+
+describe("relógio da vez", () => {
+  // Long enough that every message lands, short enough for a test.
+  const fast = { turnMs: 150, quickMs: 150, warnMs: 60, autopilotMs: 5000 };
+
+  /** Whoever the table waits on in this view (the shuffle may change who starts). */
+  const actor = (v: View) => (v.view.phase.type === "discard" ? v.view.phase.queue[0]! : v.view.currentPlayerId);
+
+  it("quem fica parado recebe aviso e o bot joga aquela vez por ele", async () => {
+    const { url } = await startServer({ ...fast, idleStrikes: 5 });
+    const { a, b, ja, jb } = await twoPlayerRoom(url);
+    a.send({ type: "start" });
+    const first = await a.waitFor((m) => isView(m) && Boolean(m.view.clock));
+    const idle = first.view.clock!.playerId;
+    expect([ja.playerId, jb.playerId]).toContain(idle);
+    expect(idle).toBe(actor(first));
+    expect(first.view.clock!.remainingMs).toBeLessThanOrEqual(150);
+
+    const warning = await b.waitFor((m) => m.type === "clockWarning");
+    expect(warning.type === "clockWarning" && warning.playerId).toBe(idle);
+
+    const played = await a.waitFor(
+      (m) => isView(m) && m.view.players.find((p) => p.id === idle)!.settlementCount > 0,
+    );
+    expect(played.view.log.some((l) => l.playerId === idle && l.text.includes("acabou. Um bot joga a vez"))).toBe(true);
+    // Only that decision: the seat is still a person's.
+    expect(played.view.presence?.[idle]).toBe("online");
+  });
+
+  it("depois de várias vezes seguidas o bot fica no lugar, e uma jogada da pessoa devolve", async () => {
+    const { url } = await startServer({ ...fast, idleStrikes: 3 });
+    const { a, b, ja, jb } = await twoPlayerRoom(url);
+    a.send({ type: "start" });
+    const gone = await a.waitFor(
+      (m) => isView(m) && Object.values(m.view.presence ?? {}).includes("autopilot"),
+      5000,
+    );
+    const awayId = [ja.playerId, jb.playerId].find((id) => gone.view.presence?.[id] === "autopilot")!;
+    expect(gone.view.log.some((l) => l.text.includes("parece ausente"))).toBe(true);
+    // Nobody else is left waiting on a person: the clock stops for the other one.
+    const awayClient = awayId === ja.playerId ? a : b;
+    const otherClient = awayId === ja.playerId ? b : a;
+
+    otherClient.clear();
+    awayClient.send({ type: "action", action: { type: "END_TURN", playerId: awayId } });
+    const back = await otherClient.waitFor((m) => isView(m) && m.view.presence?.[awayId] === "online");
+    expect(back.view.log.some((l) => l.playerId === awayId && l.text.includes("voltou à mesa"))).toBe(true);
+  });
+
+  it("o botão de voltar também tira o bot do lugar", async () => {
+    const { url } = await startServer({ ...fast, idleStrikes: 1 });
+    const { a, b, ja } = await twoPlayerRoom(url);
+    a.send({ type: "start" });
+    const gone = await b.waitFor((m) => isView(m) && Object.values(m.view.presence ?? {}).includes("autopilot"));
+    const awayId = Object.entries(gone.view.presence!).find(([, p]) => p === "autopilot")![0];
+    const awayClient = awayId === ja.playerId ? a : b;
+    awayClient.clear();
+    awayClient.send({ type: "back" });
+    await awayClient.waitFor((m) => isView(m) && m.view.presence?.[awayId] === "online");
+  });
+
+  it("jogar antes do tempo reinicia o relógio e não conta como ausência", async () => {
+    const { url, rooms } = await startServer({ ...fast, turnMs: 400, warnMs: 0, idleStrikes: 1 });
+    const { a, b, ja, jb } = await twoPlayerRoom(url);
+    a.send({ type: "start" });
+    const first = await a.waitFor((m) => isView(m) && Boolean(m.view.clock));
+    const id = first.view.clock!.playerId;
+    const client = id === ja.playerId ? a : b;
+    const v = client.lastView()!;
+    const place = v.view.legal.find((x) => x.type === "PLACE_SETTLEMENT")!;
+    client.send({ type: "action", action: place });
+    const next = await client.waitFor((m) => isView(m) && m.view.phase.type === "setupRoad");
+    expect(next.view.clock?.playerId).toBe(id);
+    expect(next.view.presence?.[id]).toBe("online");
+    expect(rooms.rooms.get(ja.code)!.seats.find((s) => s.id === id)!.strikes).toBe(0);
+    void jb;
+  });
+
+  it("com uma pessoa só na mesa não há relógio", async () => {
+    const { url } = await startServer({ ...fast });
+    const a = new Client(url);
+    await a.open();
+    a.send({ type: "create", name: "Ana", bots: 2, setup: "beginner" });
+    const ja = await a.waitFor(isJoined);
+    a.send({ type: "start" });
+    await a.waitFor(isView);
+    await new Promise((r) => setTimeout(r, 400));
+    const v = a.lastView()!;
+    expect(v.view.clock).toBeUndefined();
+    expect(v.view.log.some((l) => l.text.includes("acabou"))).toBe(false);
+    void ja;
+  });
+});

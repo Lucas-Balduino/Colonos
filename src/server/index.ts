@@ -43,7 +43,11 @@ const server = createServer((req, res) => {
   res.end(readFileSync(file));
 });
 
-const rooms = createRoomServer();
+// COLONOS_TURN_S=20 shortens the turn clock to try it out (quick decisions get half, the warning a third).
+const turnS = Number(process.env.COLONOS_TURN_S);
+const rooms = createRoomServer(
+  turnS > 0 ? { turnMs: turnS * 1000, quickMs: turnS * 500, warnMs: Math.round((turnS * 1000) / 3) } : {},
+);
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 4096 });
 wss.on("connection", (ws) => rooms.attach(ws));
 

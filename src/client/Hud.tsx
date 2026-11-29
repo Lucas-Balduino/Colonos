@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
 import { RESOURCES, RESOURCE_LABEL, countResources, emptyResources } from "../core/index.ts";
-import type { Action, DevCardType, Presence, PublicPlayerView, PublicView, Resource, ResourceMap, TradeOffer } from "../core/types.ts";
+import type { Action, DevCardType, Presence, PublicPlayerView, PublicView, Resource, ResourceMap, TradeOffer, TurnClock } from "../core/types.ts";
 import { CARD_SPRITE, CHIP_SPRITE, diceSprite, settlementSprite } from "./assets.ts";
 import { sfx } from "./audio.ts";
 import type { BuildMode } from "./copy.ts";
 import type { EventBatch } from "./fx/batch.ts";
 import { useHeldResources } from "./fx/held.ts";
 import { HowToPlay } from "./HowToPlay.tsx";
+import { ClockBadge } from "./TurnClock.tsx";
 
 /**
  * The table tray. A scrolling middle (players, hand, cards, build, log) and a
@@ -162,6 +163,7 @@ function PlayerList({ view }: { view: PublicView }) {
           longest={view.longestRoadPlayerId === p.id}
           army={view.largestArmyPlayerId === p.id}
           presence={view.presence?.[p.id]}
+          clock={view.clock?.playerId === p.id ? view.clock : undefined}
         />
       ))}
     </div>
@@ -175,6 +177,7 @@ function PlayerRow({
   longest,
   army,
   presence,
+  clock,
 }: {
   player: PublicPlayerView;
   current: boolean;
@@ -182,6 +185,7 @@ function PlayerRow({
   longest: boolean;
   army: boolean;
   presence?: Presence;
+  clock?: TurnClock;
 }) {
   const nameColor = player.color === "#e8e0d0" ? "#f4e8c8" : player.color;
   return (
@@ -201,6 +205,7 @@ function PlayerRow({
           {presence === "away" ? <span className="text-[10px] text-[#e0b33a]">reconectando…</span> : null}
           {presence === "autopilot" ? <span className="text-[10px] text-[#e0b33a]">bot no lugar</span> : null}
           {current ? <span className="gold-ribbon px-1 text-[9px] leading-tight">VEZ</span> : null}
+          {clock ? <ClockBadge clock={clock} /> : null}
         </p>
         <p className="text-muted-foreground flex flex-wrap gap-x-2 text-[11px] leading-tight">
           <span>
