@@ -1,302 +1,440 @@
 /**
- * Resource icons (16x16, drawn at native size so the HUD shows them crisp)
- * and the resource cards built from them.
+ * Resource icons (16x16) and the cards built from them, painted the robber's
+ * way: each icon is a small volume lit from the upper left, painted four times
+ * larger with smooth tones and averaged down by the piece modeler, so there is
+ * no outline and nearly every pixel is its own color. Colors come from the
+ * island's palette, so a card of wood looks like the forest on the board.
  */
-import { P } from "./icon-palette.ts";
-import { Raster, hex, mix, noise, ramp, type RGB } from "./raster.ts";
+import { P } from "../../src/art/palette.ts";
+import { Sculpt, lit, shade, type Ink } from "../../src/art/sculpt.ts";
+import { Raster, fbm, hash2, hex, mix, noise, type RGB } from "./raster.ts";
 
-type Px = Map<string, RGB>;
+/** Hi-res texels per final pixel (the modeler's supersampling). */
+const K = 4;
 
-function put(px: Px, x: number, y: number, c: RGB): void {
-  px.set(`${Math.floor(x)},${Math.floor(y)}`, c);
+/** Paints every hi-res texel of the canvas; `x`, `y` are in final pixels. */
+export type Shader = (x: number, y: number, px: number, py: number) => Ink | null;
+
+export function layer(s: Sculpt, fn: Shader): void {
+  s.blob(s.w / 2, s.h / 2, Math.hypot(s.w, s.h), (_dx, _dy, px, py) => fn((px + 0.5) / K, (py + 0.5) / K, px, py));
 }
 
-/** Draws pixels with a dark 1px outline and a shadow under them. */
-function stamp(r: Raster, px: Px, ox: number, oy: number, outline: RGB): void {
-  const cells = [...px.keys()].map((k) => k.split(",").map(Number) as [number, number]);
-  const has = (x: number, y: number) => px.has(`${x},${y}`);
-  for (const [x, y] of cells) {
-    if (!has(x, y + 1) && !has(x + 1, y + 1)) r.set(ox + x + 1, oy + y + 2, [0, 0, 0], 70);
-  }
-  for (const [x, y] of cells) {
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ] as const) {
-      if (!has(x + dx, y + dy)) r.set(ox + x + dx, oy + y + dy, outline);
-    }
-  }
-  for (const [x, y] of cells) r.set(ox + x, oy + y, px.get(`${x},${y}`)!);
+/** Toward the light, in screen space (y down): upper left and in front. */
+const L = (() => {
+  const v = [-0.5, -0.62, 0.6];
+  const l = Math.hypot(v[0]!, v[1]!, v[2]!);
+  return v.map((c) => c / l) as [number, number, number];
+})();
+
+export function lambert(nx: number, ny: number, nz: number): number {
+  return Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
 }
 
-function ellipse(px: Px, cx: number, cy: number, rx: number, ry: number, color: (x: number, y: number, dx: number, dy: number) => RGB) {
-  for (let y = Math.floor(cy - ry); y <= cy + ry; y++) {
-    for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
-      const dx = (x + 0.5 - cx) / rx;
-      const dy = (y + 0.5 - cy) / ry;
-      if (dx * dx + dy * dy <= 1) put(px, x, y, color(x, y, dx, dy));
-    }
-  }
+/** Light on a dome, for a point (u, v) of its unit disc. */
+export function dome(u: number, v: number): number {
+  return lambert(u, v, Math.sqrt(Math.max(0, 1 - u * u - v * v)));
 }
 
-function logs(): Px {
-  const px: Px = new Map();
-  // three logs seen end on: bark ring, pale cut, a growth ring
-  const end = (cx: number, cy: number) =>
-    ellipse(px, cx, cy, 3.6, 3.6, (x, y, dx, dy) => {
-      const d = Math.hypot(dx, dy);
-      if (d > 0.72) return dx + dy < 0 ? P.trunk[2]! : P.trunk[1]!;
-      if (d > 0.3 && d < 0.5) return P.sand[1]!;
-      return dx + dy < 0 ? P.sand[4]! : P.sand[3]!;
+/** Inside an ellipse: returns the unit-disc coordinates, or null. */
+function inEllipse(x: number, y: number, cx: number, cy: number, rx: number, ry: number): [number, number] | null {
+  const u = (x - cx) / rx;
+  const v = (y - cy) / ry;
+  return u * u + v * v <= 1 ? [u, v] : null;
+}
+
+/** Distance from a point to a segment. */
+function segDist(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - ax - dx * t, y - ay - dy * t);
+}
+
+const SOOT = [hex("#1c1517"), hex("#2c2224"), hex("#433735"), hex("#5e504a")];
+const IRON = [hex("#1d191b"), hex("#2d2829"), hex("#463e3a"), hex("#665a50"), hex("#8a7c6c")];
+const BARK = [P.trunk[0]!, P.trunk[1]!, P.trunk[2]!, P.trunk[3]!, P.soil[3]!];
+const BOARD = [P.soil[1]!, P.soil[2]!, P.soil[3]!, P.soil[4]!, P.soil[5]!, P.sand[3]!];
+
+/* ---------- resources ---------- */
+
+function wood(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  // three logs seen end on: lit bark, a pale cut face with growth rings
+  const log = (cx: number, cy: number, r: number, seed: number) =>
+    layer(s, (x, y, px, py) => {
+      const e = inEllipse(x, y, cx, cy, r, r);
+      if (!e) return null;
+      const [u, v] = e;
+      const d = Math.hypot(u, v);
+      if (d > 0.72) return shade(BARK, dome(u, v) * 1.05 + (noise(px / 2, py / 5, seed) - 0.5) * 0.35, px, py);
+      let t = 0.66 - (u + v) * 0.14 + (noise(px / 5, py / 5, seed + 1) - 0.5) * 0.14;
+      const ring = (d * 3 + noise(px / 7, py / 7, seed + 2) * 0.35) % 1;
+      if (ring < 0.2) t -= 0.28;
+      if (d < 0.1) t -= 0.3;
+      // a dry crack from the heart to the bark
+      if (Math.abs(u * 0.8 - v * 0.6) < 0.05 && u > 0.1) t -= 0.35;
+      return shade(P.sand, t, px, py);
     });
-  end(4, 11);
-  end(11.5, 11);
-  end(7.75, 4.5);
-  return px;
+  log(8, 5.1, 4.1, 1);
+  log(4.2, 11.4, 4.1, 2);
+  log(11.8, 11.4, 4.1, 3);
+  return s.finish(11);
 }
 
-function bricks(): Px {
-  const px: Px = new Map();
-  const brick = (x0: number, y0: number) => {
-    for (let y = y0; y < y0 + 5; y++) {
-      for (let x = x0; x < x0 + 7; x++) {
-        const top = y < y0 + 2;
-        const side = x === x0 + 6;
-        put(px, x, y, top ? (x === x0 ? P.clay[4]! : P.clay[5]!) : side ? P.clay[1]! : y === y0 + 4 ? P.clay[2]! : P.clay[3]!);
+function brick(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  // three fired bricks, two below and one on top: a lit top, a textured
+  // front and a narrow side in shade, the same three faces the pieces show
+  const brickAt = (x0: number, y0: number, seed: number) =>
+    layer(s, (x, y, px, py) => {
+      const grain = (noise(px / 5, py / 5, seed) - 0.5) * 0.28 + (hash2(px, py, seed) < 0.05 ? -0.3 : 0);
+      const lean = (y0 + 1.6 - y) * 0.6;
+      if (y >= y0 && y < y0 + 1.6 && x >= x0 + lean && x < x0 + 7 + lean) return shade(P.clay, 0.86 + grain * 0.5, px, py);
+      if (y >= y0 + 1.6 && y < y0 + 5.6 && x >= x0 && x < x0 + 7) {
+        let t = 0.52 + grain - (y - y0 - 1.6) * 0.04;
+        if (x < x0 + 0.8) t += 0.12;
+        return shade(P.clay, t, px, py);
       }
-    }
-  };
-  brick(0, 9);
-  brick(8, 9);
-  brick(4, 3);
-  return px;
+      const side = x - (x0 + 7);
+      if (side >= 0 && side < 0.96 && y >= y0 + 1.6 - side * 1.6 && y < y0 + 5.6 - side * 0.4) return shade(P.clay, 0.2 + grain * 0.5, px, py);
+      return null;
+    });
+  brickAt(4.1, 4.4, 11);
+  brickAt(0.1, 10, 3);
+  brickAt(8, 10, 7);
+  return s.finish(12);
 }
 
-function wheat(): Px {
-  const px: Px = new Map();
-  const tie = { x: 7.5, y: 9 };
-  const line = (x0: number, y0: number, x1: number, y1: number, c: RGB) => {
-    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
-    for (let i = 0; i <= n; i++) put(px, Math.round(x0 + ((x1 - x0) * i) / n), Math.round(y0 + ((y1 - y0) * i) / n), c);
-  };
-  const heads = [2, 5, 8, 11, 13];
-  heads.forEach((hx, i) => line(tie.x, tie.y, hx, 5 - Math.abs(i - 2) * 0.5 + 1, P.wheat[1]!));
-  [4, 6, 9, 11].forEach((bx) => line(tie.x, tie.y, bx, 15, P.wheat[2]!));
-  heads.forEach((hx, i) => {
-    const top = 1 + Math.abs(i - 2);
-    for (let k = 0; k < 4; k++) {
-      put(px, hx, top + k, k % 2 ? P.wheat[3]! : P.wheat[4]!);
-      put(px, hx + 1, top + k, k % 2 ? P.wheat[4]! : P.wheat[2]!);
-    }
+function sheep(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  for (const [lx, front] of [
+    [5, false],
+    [10.2, false],
+    [6.6, true],
+    [11.8, true],
+  ] as const) {
+    layer(s, (x, y, px, py) =>
+      x >= lx && x < lx + 1.3 && y >= 10.5 && y < 15.2 ? shade(SOOT, front ? 0.55 : 0.25, px, py) : null,
+    );
+  }
+  layer(s, (x, y, px, py) => {
+    const u = (x - 9) / 6.2;
+    const v = (y - 8.2) / 4.7;
+    const lump = noise(x * 1.3, y * 1.3, 7);
+    if (u * u + v * v > 1 - (lump - 0.5) * 0.35) return null;
+    const d = Math.min(0.99, Math.hypot(u, v));
+    const t = 0.2 + dome(u * d, v * d) * 0.95 + (lump - 0.5) * 0.45;
+    return shade(P.wool, t, px, py);
   });
-  for (let x = 6; x <= 9; x++) put(px, x, 9, P.trunk[2]!);
-  for (let x = 6; x <= 9; x++) put(px, x, 10, P.trunk[1]!);
-  return px;
+  // head, ear and a pale muzzle
+  layer(s, (x, y, px, py) => {
+    const ear = inEllipse(x, y, 4.7, 5.9, 1.3, 0.9);
+    if (ear) return shade(SOOT, 0.4, px, py);
+    const e = inEllipse(x, y, 3.1, 8.2, 2.3, 2.8);
+    if (!e) return null;
+    return shade(SOOT, 0.1 + dome(e[0], e[1]) * 1.1, px, py);
+  });
+  return s.finish(13);
 }
 
-function sheep(): Px {
-  const px: Px = new Map();
-  const head = hex("#34282a");
-  put(px, 4, 12, head);
-  put(px, 4, 13, head);
-  put(px, 10, 12, head);
-  put(px, 10, 13, head);
-  ellipse(px, 8, 8, 6, 4.4, (x, y, dx, dy) => ramp(P.wool, 0.62 - dx * 0.2 - dy * 0.45 + noise(x, y, 7) * 0.2, x, y));
-  for (let y = 5; y <= 9; y++) {
-    put(px, 1, y, head);
-    put(px, 2, y, head);
-  }
-  put(px, 3, 5, head);
-  put(px, 1, 6, hex("#f2ece0"));
-  return px;
-}
-
-function ore(): Px {
-  const px: Px = new Map();
-  ellipse(px, 6, 10, 5, 4, (x, y, dx, dy) => ramp(P.stone, 0.6 - dx * 0.35 - dy * 0.4, x, y));
-  ellipse(px, 11, 11, 4, 3, (x, y, dx, dy) => ramp(P.stone, 0.5 - dx * 0.35 - dy * 0.4, x, y));
-  ellipse(px, 9, 5.5, 3.5, 3.5, (x, y, dx, dy) => ramp(P.stone, 0.7 - dx * 0.35 - dy * 0.4, x, y));
-  // glinting vein
-  const vein = [hex("#6fb6d8"), hex("#bfe8f4"), hex("#ffffff")];
-  put(px, 5, 9, vein[0]!);
-  put(px, 6, 8, vein[1]!);
-  put(px, 7, 9, vein[0]!);
-  put(px, 9, 4, vein[2]!);
-  put(px, 12, 10, vein[1]!);
-  return px;
-}
-
-const STEEL = [hex("#3c4250"), hex("#68707e"), hex("#9aa2ae"), hex("#d6dbe2")];
-const GLOW = [hex("#c8661c"), hex("#f0a03a"), hex("#ffd877"), hex("#fff4c8")];
-
-function helmet(): Px {
-  const px: Px = new Map();
-  ellipse(px, 8, 8.5, 5.5, 6, (x, y, dx, dy) => ramp(STEEL, 0.6 - dx * 0.4 - dy * 0.3, x, y));
-  for (let x = 4; x <= 12; x++) put(px, x, 14, STEEL[1]!);
-  for (let x = 5; x <= 11; x++) put(px, x, 8, STEEL[0]!);
-  for (const x of [6, 8, 10]) put(px, x, 10, STEEL[0]!);
-  // plume
-  const red = [hex("#7a1c16"), hex("#b8322a"), hex("#e2604a")];
-  for (let k = 0; k < 6; k++) {
-    put(px, 8 + Math.round(k * 0.9), 2 - Math.round(Math.sin(k / 2) * 1.5) + 1, red[k % 3]!);
-    put(px, 8 + Math.round(k * 0.9), 3 - Math.round(Math.sin(k / 2) * 1.5) + 1, red[(k + 1) % 3]!);
-  }
-  return px;
-}
-
-function lantern(): Px {
-  const px: Px = new Map();
-  const iron = P.trunk[0]!;
-  put(px, 7, 0, iron);
-  put(px, 8, 0, iron);
-  for (let x = 5; x <= 10; x++) put(px, x, 2, STEEL[1]!);
-  for (let x = 6; x <= 9; x++) put(px, x, 1, STEEL[2]!);
-  for (let y = 3; y <= 11; y++) {
-    for (let x = 5; x <= 10; x++) {
-      const frame = x === 5 || x === 10;
-      const d = Math.hypot(x - 7.5, y - 7) / 4;
-      put(px, x, y, frame ? STEEL[0]! : ramp(GLOW, 1 - d, x, y));
+function wheat(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  const tie: [number, number] = [8, 10.6];
+  const heads = [-2, -1, 0, 1, 2].map((i) => {
+    const a = i * 0.5;
+    const len = 6.6 - Math.abs(i) * 0.5;
+    return { i, x: tie[0] + Math.sin(a) * len, y: tie[1] - Math.cos(a) * len, a };
+  });
+  layer(s, (x, y, px, py) => {
+    for (const h of heads) {
+      if (segDist(x, y, tie[0], tie[1], h.x, h.y) < 0.55) return shade(P.wheat, 0.3 - h.i * 0.06, px, py);
+      if (h.i % 2 === 0 && segDist(x, y, tie[0], tie[1], tie[0] + h.i * 1.7, 15.7) < 0.55) return shade(P.wheat, 0.36 - h.i * 0.08, px, py);
     }
-  }
-  for (let x = 4; x <= 11; x++) put(px, x, 12, STEEL[1]!);
-  for (let x = 5; x <= 10; x++) put(px, x, 13, STEEL[0]!);
-  return px;
+    return null;
+  });
+  layer(s, (x, y, px, py) => {
+    const e = inEllipse(x, y, tie[0], tie[1] + 0.3, 2.2, 1.1);
+    return e ? shade(P.rust, 0.05 + dome(e[0], e[1]) * 0.8, px, py) : null;
+  });
+  const front = [...heads].sort((p, q) => Math.abs(p.i) - Math.abs(q.i));
+  layer(s, (x, y, px, py) => {
+    for (const h of front) {
+      // head-local axes: along the stalk and across it
+      const dx = x - h.x;
+      const dy = y - h.y;
+      const along = -(dx * Math.sin(h.a) - dy * Math.cos(h.a));
+      const across = dx * Math.cos(h.a) + dy * Math.sin(h.a);
+      const u = across / 1.1;
+      const v = along / 3;
+      if (u * u + v * v > 1) continue;
+      const kernel = Math.cos(along * 3.4) * 0.12;
+      return shade(P.wheat, 0.2 + dome(u, -v) * 1.1 + kernel - Math.abs(h.i) * 0.08, px, py);
+    }
+    return null;
+  });
+  return s.finish(14);
 }
 
-function signpost(): Px {
-  const px: Px = new Map();
-  for (let y = 2; y <= 15; y++) {
-    put(px, 7, y, P.trunk[1]!);
-    put(px, 8, y, P.trunk[2]!);
-  }
-  const plank = (x0: number, y0: number, dir: 1 | -1) => {
-    for (let x = 0; x < 9; x++) {
-      for (let y = 0; y < 3; y++) {
-        const tip = dir === 1 ? x === 8 && y !== 1 : x === 0 && y !== 1;
-        if (!tip) put(px, x0 + x, y0 + y, y === 0 ? P.sand[3]! : P.soil[3]!);
-      }
-    }
+function ore(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  // faceted rocks: each facet is flat and takes the light on its own
+  const rock = (cx: number, cy: number, rx: number, ry: number, seed: number, vein: number) => {
+    const pts = Array.from({ length: 9 }, (_, i) => {
+      const a = hash2(i, 1, seed) * Math.PI * 2;
+      const r = Math.sqrt(hash2(i, 2, seed)) * 0.85;
+      return [Math.cos(a) * r, Math.sin(a) * r] as const;
+    });
+    layer(s, (x, y, px, py) => {
+      const u = (x - cx) / rx;
+      const v = (y - cy) / ry;
+      const ang = Math.atan2(v, u);
+      const cut = 1 - 0.14 * hash2(Math.floor(((ang + Math.PI) / (Math.PI * 2)) * 7), 3, seed);
+      if (u * u + v * v > cut * cut) return null;
+      let best = 9;
+      let next = 9;
+      let f = 0;
+      pts.forEach(([a, b], i) => {
+        const d = Math.hypot(u - a, v - b);
+        if (d < best) {
+          next = best;
+          best = d;
+          f = i;
+        } else if (d < next) next = d;
+      });
+      const [a, b] = pts[f]!;
+      let t = 0.08 + lambert(a * 0.95, b * 0.95, Math.sqrt(Math.max(0.05, 1 - a * a - b * b))) * 0.95;
+      if (next - best < 0.07) t -= 0.18; // the ridge between two facets
+      t += (noise(px / 4, py / 4, seed) - 0.5) * 0.12;
+      const c = shade(P.stone, t, px, py);
+      // a seam of metal catching the light
+      if (hash2(f, 5, seed) < vein && noise(px / 3, py / 3, seed + 4) > 0.6) return shade(P.snow, 0.3 + t * 0.6, px, py);
+      return c;
+    });
   };
-  plank(6, 3, 1);
-  plank(1, 8, -1);
-  return px;
+  rock(9.4, 5.6, 4.2, 3.8, 21, 0.4);
+  rock(6.2, 10.6, 5.6, 4.6, 22, 0.25);
+  rock(12.4, 12, 3.4, 3, 23, 0.3);
+  return s.finish(15);
 }
 
-function sack(): Px {
-  const px: Px = new Map();
-  ellipse(px, 8, 10, 6, 5.5, (x, y, dx, dy) => ramp(P.sand, 0.6 - dx * 0.35 - dy * 0.35, x, y));
-  for (let x = 6; x <= 10; x++) put(px, x, 4, P.sand[2]!);
-  for (let x = 6; x <= 10; x++) put(px, x, 5, P.trunk[1]!);
-  // grain spilling over the top
-  for (const [x, y] of [
-    [6, 2],
-    [7, 1],
-    [8, 2],
-    [9, 1],
-    [10, 2],
-    [7, 3],
-    [9, 3],
-    [8, 3],
-  ] as const)
-    put(px, x, y, (x + y) % 2 ? P.wheat[4]! : P.wheat[3]!);
-  return px;
-}
+/* ---------- development cards ---------- */
 
-function crown(): Px {
-  const px: Px = new Map();
-  for (let y = 7; y <= 12; y++) for (let x = 2; x <= 13; x++) put(px, x, y, y === 12 ? P.gold[1]! : y === 7 ? P.gold[4]! : P.gold[3 - (x > 9 ? 1 : 0)]!);
-  for (const cx of [2, 7, 13]) {
-    for (let k = 1; k <= 4; k++) {
-      put(px, cx, 7 - k, P.gold[3]!);
-      if (cx === 7) put(px, 8, 7 - k, P.gold[2]!);
+function helmet(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  // the plume curls back from the crest
+  layer(s, (x, y, px, py) => {
+    for (let k = 0; k < 7; k++) {
+      const cx = 8 + k * 1.05;
+      const cy = 2.6 - Math.sin(k / 2.2) * 1.6 + k * 0.35;
+      const e = inEllipse(x, y, cx, cy, 1.5, 1.2);
+      if (e) return shade(P.rust, 0.15 + dome(e[0], e[1]) * 1.05 - k * 0.03, px, py);
     }
-  }
-  put(px, 4, 6, P.gold[3]!);
-  put(px, 11, 6, P.gold[3]!);
-  put(px, 5, 9, hex("#c4352a"));
-  put(px, 7, 9, hex("#3a7ad0"));
-  put(px, 8, 9, hex("#3a7ad0"));
-  put(px, 10, 9, hex("#c4352a"));
-  return px;
+    return null;
+  });
+  layer(s, (x, y, px, py) => {
+    const e = inEllipse(x, y, 8, 8.8, 5.6, 6);
+    if (!e || y > 14) return null;
+    let t = 0.1 + dome(e[0], e[1]) * 1.05;
+    if (y > 8.3 && y < 9.5 && x > 3.6 && x < 12.4) return shade(SOOT, 0.15, px, py); // eye slit
+    if (x > 7.3 && x < 8.7 && y >= 9.5) t += 0.15; // nose guard
+    if (y > 12.6) t -= 0.12; // brim
+    return shade(P.stone, t, px, py);
+  });
+  return s.finish(16);
 }
 
-export const ICONS = { wood: logs, brick: bricks, sheep, wheat, ore } as const;
+function lantern(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  layer(s, (x, y, px, py) => {
+    // ring, cap, glass with frame, base
+    if (y < 1.8) {
+      const d = Math.hypot(x - 8, y - 1.2);
+      return d < 1.3 && d > 0.55 ? shade(IRON, 0.5, px, py) : null;
+    }
+    if (y < 3.8) {
+      const half = 2 + (y - 1.8) * 1.4;
+      return Math.abs(x - 8) < half ? shade(IRON, 0.75 - (x - 8) / half * 0.35 - (y - 1.8) * 0.1, px, py) : null;
+    }
+    if (y < 12.3) {
+      if (x < 4.6 || x > 11.4) return null;
+      if (x < 5.6 || x > 10.4 || Math.abs(x - 8) < 0.45) return shade(IRON, x < 6 ? 0.55 : 0.25, px, py);
+      const d = Math.hypot((x - 8) / 2.4, (y - 8.4) / 3.6);
+      const flame = Math.hypot((x - 8) / 0.9, (y - 8.6) / 1.9) < 1;
+      return lit(flame ? hex("#fff2c4") : mix(hex("#ffe08a"), hex("#e07a2c"), Math.min(1, d * 0.6)));
+    }
+    if (y < 14.6) {
+      const half = 4.2 - (y - 12.3) * 0.5;
+      return Math.abs(x - 8) < half ? shade(IRON, 0.6 - (x - 8) / half * 0.3 - (y - 12.3) * 0.12, px, py) : null;
+    }
+    return null;
+  });
+  return s.finish(17);
+}
+
+function signpost(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  layer(s, (x, y, px, py) => (x > 7 && x < 9 && y > 1.5 ? shade(BARK, x < 8 ? 0.75 : 0.35, px, py) : null));
+  const sign = (x0: number, x1: number, y0: number, dir: 1 | -1, seed: number) =>
+    layer(s, (x, y, px, py) => {
+      if (y < y0 || y > y0 + 3) return null;
+      const tip = dir === 1 ? x1 - Math.abs(y - y0 - 1.5) : x0 + Math.abs(y - y0 - 1.5);
+      if (dir === 1 ? x < x0 || x > tip : x > x1 || x < tip) return null;
+      let t = 0.5 + (noise(px / 9, py / 1.5, seed) - 0.5) * 0.4;
+      if (y < y0 + 0.8) t += 0.3;
+      if (y > y0 + 2.3) t -= 0.25;
+      return shade(BOARD, t, px, py);
+    });
+  sign(4.4, 14.8, 2.6, 1, 31);
+  sign(1.2, 11.6, 7.6, -1, 32);
+  return s.finish(18);
+}
+
+function sack(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  const burlap = [P.soil[2]!, P.soil[3]!, P.soil[4]!, P.sand[1]!, P.sand[3]!];
+  layer(s, (x, y, px, py) => {
+    const weave = ((px >> 1) + (py >> 1)) % 2 ? 0.05 : -0.05;
+    const body = inEllipse(x, y, 8, 10.6, 6, 5.1);
+    if (body) return shade(burlap, 0.1 + dome(body[0], body[1]) * 1.05 + weave, px, py);
+    const neck = inEllipse(x, y, 8, 5.6, 2.6, 1.6);
+    if (neck) return shade(burlap, 0.15 + dome(neck[0], neck[1]) + weave, px, py);
+    return null;
+  });
+  layer(s, (x, y, px, py) => (Math.abs(x - 8) < 2.9 && y > 5.7 && y < 6.8 ? shade(BARK, x < 8 ? 0.6 : 0.3, px, py) : null));
+  layer(s, (x, y, px, py) => {
+    const e = inEllipse(x, y, 8, 4, 3.2, 2.2);
+    if (!e || y > 4.9) return null;
+    return shade(P.wheat, 0.15 + dome(e[0], e[1]) + (noise(px / 2, py / 2, 9) - 0.5) * 0.4, px, py);
+  });
+  return s.finish(19);
+}
+
+function crown(): Raster {
+  const s = new Sculpt(16, 16, 0, 0);
+  const tips: Array<[number, number]> = [
+    [3, 3.4],
+    [8, 1.6],
+    [13, 3.4],
+  ];
+  layer(s, (x, y, px, py) => {
+    // the band and points share one curved surface, round like a ring
+    const nx = (x - 8) / 6.8;
+    const band = x > 2 && x < 14 && y >= 8 && y < 13;
+    const point = y < 8 && tips.some(([tx, ty]) => Math.abs(x - tx) < ((y - ty) / (8 - ty)) * 2.4 && y > ty);
+    if (!band && !point) return null;
+    let t = 0.05 + lambert(nx, -0.15, Math.sqrt(Math.max(0, 1 - nx * nx))) * 1.1;
+    if (band && y < 8.9) t += 0.2;
+    if (band && y > 12.1) t -= 0.25;
+    return shade(P.gold, t, px, py);
+  });
+  layer(s, (x, y, px, py) => {
+    for (const [tx, ty] of tips) {
+      const e = inEllipse(x, y, tx, ty - 0.2, 1, 1);
+      if (e) return shade(P.gold, 0.2 + dome(e[0], e[1]), px, py);
+    }
+    for (const [gx, ramp] of [
+      [5, P.rust],
+      [8, P.water],
+      [11, P.rust],
+    ] as const) {
+      const e = inEllipse(x, y, gx, 10.5, 1.15, 1.15);
+      if (e) return shade(ramp, 0.1 + dome(e[0], e[1]) * 1.1, px, py);
+    }
+    return null;
+  });
+  return s.finish(20);
+}
+
+export const ICONS = { wood, brick, sheep, wheat, ore } as const;
 export const DEV_ICONS = { knight: helmet, victory: lantern, roads: signpost, plenty: sack, monopoly: crown } as const;
 export type IconName = keyof typeof ICONS;
 export type DevIconName = keyof typeof DEV_ICONS;
 
-const OUTLINE: Record<IconName | DevIconName, RGB> = {
-  wood: P.trunk[0]!,
-  brick: P.clay[0]!,
-  sheep: hex("#3a3230"),
-  wheat: P.wheat[0]!,
-  ore: P.stone[0]!,
-  knight: hex("#22252e"),
-  victory: hex("#1c140e"),
-  roads: P.trunk[0]!,
-  plenty: P.soil[0]!,
-  monopoly: P.gold[0]!,
-};
-
 export function icon(name: IconName | DevIconName): Raster {
-  const r = new Raster(16, 16);
   const draw = name in ICONS ? ICONS[name as IconName] : DEV_ICONS[name as DevIconName];
-  stamp(r, draw(), 0, 0, OUTLINE[name]);
-  return r;
+  return draw();
 }
 
-const DUSK = ["#1c1830", "#2a2448", "#3a3260", "#4c4278"].map(hex);
+/* ---------- cards ---------- */
 
+/** Parchment: close tones so the slab reads smooth, not sandy. */
+const PARCH = ramp("#a88c5e", "#c4a878", "#d8c293", "#e6d4a8", "#f0e2bc");
+const DUSK = ramp("#191526", "#221d34", "#2d2642", "#3a3152", "#4a4064");
+
+function ramp(...c: string[]): RGB[] {
+  return c.map(hex);
+}
+
+/** The land each resource comes from, as the board paints it. */
 const SWATCH: Record<IconName | DevIconName, readonly RGB[]> = {
   knight: DUSK,
   victory: DUSK,
   roads: DUSK,
   plenty: DUSK,
   monopoly: DUSK,
-  wood: P.floor,
-  brick: P.clay.slice(2),
-  sheep: P.meadow.slice(1),
-  wheat: P.soil.slice(1),
-  ore: P.stone.slice(2),
+  wood: [...P.forestFloor, P.pine[4]!],
+  brick: P.clay.slice(0, 5),
+  sheep: P.grass.slice(2),
+  wheat: [P.soil[1]!, P.soil[2]!, P.stubble[0]!, P.stubble[1]!, P.stubble[2]!],
+  ore: P.stone.slice(0, 5),
 };
 
-/** 24x34 card: ink border, gold frame, terrain swatch, icon on top. */
+/**
+ * 24x34 card: a parchment slab in a brass frame, lit from the upper left,
+ * with a window sunk into it that shows the resource's land, and the icon
+ * standing in the window with its own shadow.
+ */
 export function card(name: IconName | DevIconName): Raster {
   const W = 24;
   const H = 34;
-  const r = new Raster(W, H);
-  const gold = P.gold;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const edge = Math.min(x, y, W - 1 - x, H - 1 - y);
-      const corner = (x === 0 || x === W - 1) && (y === 0 || y === H - 1);
-      if (corner) continue;
-      if (edge === 0) r.set(x, y, P.ink);
-      else if (edge === 1) r.set(x, y, x === 1 || y === 1 ? gold[4]! : gold[2]!);
-      else r.set(x, y, mix(hex("#f4e8c8"), hex("#e2d0a0"), y / H));
+  const s = new Sculpt(W, H, 0, 0);
+  const seed = Object.keys(SWATCH).indexOf(name) * 13 + 5;
+  const land = SWATCH[name];
+  const win = { x0: 3, y0: 3, x1: W - 3, y1: 25 };
+  layer(s, (x, y, px, py) => {
+    // clipped corners, no outline: the rim is just the slab's darker side
+    const cx = Math.min(x, W - x);
+    const cy = Math.min(y, H - y);
+    if (cx + cy < 1.6) return null;
+    const edge = Math.min(cx, cy);
+    if (edge < 1) {
+      const lightSide = x < W / 2 && y < H / 2 ? 1 : x < 1 || y < 1 ? 0.6 : 0;
+      return shade(P.gold, 0.3 + lightSide * 0.5 + (noise(px / 3, py / 3, seed) - 0.5) * 0.15, px, py);
     }
-  }
-  for (let y = 3; y < 25; y++) {
-    for (let x = 3; x < W - 3; x++) {
-      const t = 0.3 + noise(x / 3, y / 3, 3) * 0.5 + (y < 12 ? 0.1 : 0);
-      r.set(x, y, ramp(SWATCH[name], t, x, y));
+    if (x >= win.x0 && x < win.x1 && y >= win.y0 && y < win.y1) {
+      let t = 0.3 + (fbm(x / 3.5, y / 3.5, seed + 1) - 0.5) * 0.9 + (1 - y / win.y1) * 0.15;
+      // sunk into the slab: the frame shades its top and left inner edge
+      if (x < win.x0 + 1 || y < win.y0 + 1) t -= 0.35;
+      return shade(land, t, px, py);
     }
-  }
-  for (let x = 3; x < W - 3; x++) r.set(x, 25, gold[1]!);
+    let t = 0.8 - (y / H) * 0.2 + (noise(px / 8, py / 8, seed + 2) - 0.5) * 0.08;
+    // the window's lower and right lip catches the light
+    if ((y >= win.y1 && y < win.y1 + 0.75 && x >= win.x0 && x < win.x1) || (x >= win.x1 && x < win.x1 + 0.75 && y >= win.y0 && y < win.y1 + 0.75)) t += 0.22;
+    if (y >= win.y0 - 0.75 && y < win.y0 && x >= win.x0 - 0.75 && x < win.x1) t -= 0.3;
+    if (x >= win.x0 - 0.75 && x < win.x0 && y >= win.y0 && y < win.y1) t -= 0.3;
+    // three pressed marks in the footer, like a seal
+    for (const mx of [9.5, 12, 14.5]) if (Math.hypot(x - mx, y - 29.5) < 0.75) t -= 0.45;
+    return shade(PARCH, t, px, py);
+  });
+  const r = s.finish(seed + 3);
   const glyph = icon(name);
+  const ox = 4;
+  const oy = 6;
+  // the icon's shadow falls to the lower right, onto the land
   for (let y = 0; y < 16; y++) {
     for (let x = 0; x < 16; x++) {
-      const a = glyph.alpha(x, y);
-      if (!a) continue;
-      const c = glyph.get(x, y)!;
-      const tx = x + 4;
-      const ty = y + 6;
-      r.set(tx, ty, a === 255 ? c : mix(r.get(tx, ty)!, [0, 0, 0], 0.3));
+      if (!glyph.alpha(x, y) || glyph.alpha(x + 1, y + 1)) continue;
+      const tx = ox + x + 1;
+      const ty = oy + y + 1;
+      if (tx < win.x1 && ty < win.y1) r.tint(tx, ty, 0.62);
     }
   }
-  // three marks in the footer, like a stamp
-  for (const x of [9, 11, 13]) r.set(x, 29, gold[1]!);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      if (!glyph.alpha(x, y)) continue;
+      r.set(ox + x, oy + y, glyph.get(x, y)!);
+    }
+  }
   return r;
 }
+
