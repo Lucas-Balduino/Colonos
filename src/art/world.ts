@@ -31,6 +31,8 @@ const HEX = 56;
 const SQ3 = Math.sqrt(3);
 /** How far the earth shows below the south shore, in world pixels. */
 export const CLIFF_DEPTH = 18;
+/** Upper bound of the coast's growth past the hexes (5 + 0.5 * 26, as fbm < 1). */
+const GROW_MAX = 18;
 
 export interface IslandArt {
   raster: Raster;
@@ -208,9 +210,23 @@ function ground(cell: Cell, wx: number, wy: number, tx: number, ty: number, d: n
 
 /* ---------- the island ---------- */
 
-export function paintIsland(board: Board, s = 2): IslandArt {
+interface Layout {
+  seed: number;
+  cells: Map<number, Cell>;
+  cellAt: (q: number, r: number) => Cell | undefined;
+  coast: Array<{ ax: number; ay: number; bx: number; by: number; cell: Cell }>;
+  minX: number;
+  minY: number;
+  W: number;
+  H: number;
+  s: number;
+}
+
+function layout(board: Board, s: number): Layout {
   const seed = boardSeed(board);
-  const cells = new Map<string, Cell>();
+  // numeric keys: the lookup runs several times per texel, so no strings
+  const cells = new Map<number, Cell>();
+  const key = (q: number, r: number) => (q + 512) * 1024 + (r + 512);
   for (const h of Object.values(board.hexes)) {
     const p = pointyHexToPixel(h, HEX);
     const cs = (seed ^ Math.imul(h.q + 50, 73856093) ^ Math.imul(h.r + 50, 19349663)) >>> 0;
@@ -221,9 +237,9 @@ export function paintIsland(board: Board, s = 2): IslandArt {
       cell.holes.push({ x: p.x + Math.cos(a + 2.6) * 31, y: p.y + Math.sin(a + 2.6) * 25, rx: 11, ry: 7 });
     }
     cell.rowAngle = (Math.floor(hash2(2, 2, cs) * 3) * Math.PI) / 3 + Math.PI / 6;
-    cells.set(`${h.q},${h.r}`, cell);
+    cells.set(key(h.q, h.r), cell);
   }
-  const cellAt = (q: number, r: number) => cells.get(`${q},${r}`);
+  const cellAt = (q: number, r: number) => cells.get(key(q, r));
 
   // coast segments, for a smooth shoreline
   const coast: Array<{ ax: number; ay: number; bx: number; by: number; cell: Cell }> = [];
@@ -244,11 +260,16 @@ export function paintIsland(board: Board, s = 2): IslandArt {
   const maxY = Math.ceil(Math.max(...ys) + HEX + CLIFF_DEPTH + 26);
   const W = (maxX - minX) * s;
   const H = (maxY - minY) * s;
-  const r = new Raster(W, H);
-  const land = new Uint8Array(W * H);
+  return { seed, cells, cellAt, coast, minX, minY, W, H, s };
+}
 
-  for (let ty = 0; ty < H; ty++) {
+/** Rows `y0..y1` of the ground pass: biomes, blends and beach, plus the land mask. */
+function paintGroundRows(L: Layout, r: Raster, land: Uint8Array, y0: number, y1: number): void {
+  const { seed, cellAt, coast, minX, minY, W, s } = L;
+  for (let ty = y0; ty < y1; ty++) {
     const wy = minY + (ty + 0.5) / s;
+    // the coast segments close enough to this row, in their original order
+    const row = coast.filter((sg) => !(Math.abs((sg.ay + sg.by) / 2 - wy) > 60));
     for (let tx = 0; tx < W; tx++) {
       const wx = minX + (tx + 0.5) / s;
       // signed distance to the shore: positive on land
@@ -256,19 +277,21 @@ export function paintIsland(board: Board, s = 2): IslandArt {
       const onLand = Boolean(cellAt(home.q, home.r));
       let best = Infinity;
       let owner: Cell | null = null;
-      for (const sg of coast) {
-        if (Math.abs((sg.ax + sg.bx) / 2 - wx) > 60 || Math.abs((sg.ay + sg.by) / 2 - wy) > 60) continue;
+      for (const sg of row) {
+        if (Math.abs((sg.ax + sg.bx) / 2 - wx) > 60) continue;
         const dd = segDist(wx, wy, sg.ax, sg.ay, sg.bx, sg.by);
         if (dd < best) {
           best = dd;
           owner = sg.cell;
         }
       }
+      // the coast grows at most GROW_MAX past the hexes: open sea beyond that
+      if (!onLand && best >= GROW_MAX) continue;
       const sd = onLand ? best : -best;
       const grow = 5 + (fbm(wx / 22, wy / 22, seed + 11, 3) - 0.5) * 26;
       const shore = sd + grow;
       if (shore <= 0) continue;
-      land[ty * W + tx] = 1;
+      land[(ty - y0) * W + tx] = 1;
 
       // biome borders wobble: look the cell up through a warped position
       const ux = wx + (fbm(wx / 30, wy / 30, seed + 1, 2) - 0.5) * 22;
@@ -292,8 +315,49 @@ export function paintIsland(board: Board, s = 2): IslandArt {
       } else if (shore < sandW + 2.5 && bayer(tx, ty) > (shore - sandW) / 2.5) {
         c = sandGround(wx, wy, tx, ty, seed, s);
       }
-      r.set(tx, ty, c);
+      r.set(tx, ty - y0, c);
     }
+  }
+
+}
+
+/** A horizontal band of the ground pass, so several workers can share the paint. */
+export interface GroundBand {
+  y0: number;
+  y1: number;
+  data: Uint8ClampedArray;
+  land: Uint8Array;
+}
+
+/** Texel rows of the island picture before it is downsampled. */
+export function islandRows(board: Board, s = 2): number {
+  return layout(board, s).H;
+}
+
+export function paintGround(board: Board, s: number, y0: number, y1: number): GroundBand {
+  const L = layout(board, s);
+  const r = new Raster(L.W, y1 - y0);
+  const land = new Uint8Array(L.W * (y1 - y0));
+  paintGroundRows(L, r, land, y0, y1);
+  return { y0, y1, data: r.data, land };
+}
+
+/**
+ * Paints the island. `bands`, when given, are the ground pass already painted
+ * (by `paintGround`, anywhere) and must cover every row; the picture is the same.
+ */
+export function paintIsland(board: Board, s = 2, bands?: GroundBand[]): IslandArt {
+  const L = layout(board, s);
+  const { seed, cells, cellAt, minX, minY, W, H } = L;
+  const r = new Raster(W, H);
+  const land = new Uint8Array(W * H);
+  if (bands) {
+    for (const b of bands) {
+      r.data.set(b.data, b.y0 * W * 4);
+      land.set(b.land, b.y0 * W);
+    }
+  } else {
+    paintGroundRows(L, r, land, 0, H);
   }
 
   paintCliff(r, land, W, H, s, seed);

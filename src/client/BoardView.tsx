@@ -276,7 +276,7 @@ export function BoardView({
   // The camera looks at the origin, shifted upright so the docks on both sides fit evenly.
   const camera = isUpright(size.w, size.h) ? { x: origin.x + (side.east - side.west) / 2, y: origin.y } : origin;
   const zoom = pinchZoom == null ? Math.min(3, fit * nivel) : Math.min(3, Math.max(fit, pinchZoom));
-  const island = useIslandArt(view.board);
+  const { art: island, progress: painted } = useIslandArt(view.board);
   const [muted, setMutedView] = useState(isMuted);
   // one texel per world pixel, like every piece: crisp once a texel covers a screen pixel
   useEffect(() => {
@@ -972,7 +972,7 @@ export function BoardView({
       >
         {portHint(view.board.ports.find((port) => port.edgeId === tipId))}
       </div>
-      {!textures || !island ? <TableLoading progress={textures ? 0.95 : progress * 0.9} /> : null}
+      {!textures || !island ? <TableLoading progress={(textures ? 0.3 : progress * 0.3) + painted * 0.7} /> : null}
     </div>
   );
 }
