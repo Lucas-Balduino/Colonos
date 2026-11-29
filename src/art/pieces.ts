@@ -428,14 +428,17 @@ export function boat(frame: Frame = 0): Raster {
 export const ROAD_TILE = { w: 12, h: 10 };
 
 /**
- * A repeating strip of plank road seen from above: boards across, rails in
- * the owner's color, a shadow under the far side. Tiles along x.
+ * A repeating strip of plank road seen from above: boards across, painted in
+ * the owner's color so a road reads as theirs from across the table, dark
+ * timber rails, a shadow under the far side. Tiles along x.
  */
 export function roadTile(color: string): Raster {
   const { w: W, h: H } = ROAD_TILE;
   const K = 4;
   const hi = new Raster(W * K, H * K);
-  const rail = factionRamp(color);
+  const paint = factionRamp(color);
+  // the rails are the owner's color deep in shade, so even ivory keeps an edge on sand
+  const rail = [mix(paint[0]!, P.ink, 0.5), paint[0]!, paint[1]!, mix(paint[1]!, paint[2]!, 0.5)];
   const seed = seedOf(color);
   for (let y = 0; y < H * K; y++) {
     for (let x = 0; x < W * K; x++) {
@@ -447,27 +450,31 @@ export function roadTile(color: string): Raster {
         continue;
       }
       let c: RGB;
-      if (fy < 2.4 || fy > 7.6) {
+      if (fy < 2.2 || fy > 7.8) {
         // rails: lit along the top, shaded along the bottom, nailed at each board
-        const top = fy < 2.4;
-        let t = top ? 0.72 - (fy - 1) * 0.12 : 0.42 - (fy - 7.6) * 0.18;
-        if (Math.abs((fx % 3) - 1.5) < 0.35 && Math.abs(fy - (top ? 1.7 : 8.3)) < 0.35) t = 0.08;
+        const top = fy < 2.2;
+        let t = top ? 0.85 - (fy - 1) * 0.3 : 0.45 - (fy - 7.8) * 0.3;
+        if (Math.abs((fx % 3) - 1.5) < 0.35 && Math.abs(fy - (top ? 1.6 : 8.4)) < 0.35) t = 0.02;
         c = shade(rail, t + (noise(fx * 2, fy, seed) - 0.5) * 0.2, x, y);
       } else {
         const board = Math.floor(fx / 3);
         const f = fx / 3 - board;
-        if (f < 0.12) c = shade(WOOD, 0.04, x, y);
+        if (f < 0.12) c = shade(rail, 0.15, x, y);
         else {
-          let t = 0.52 + (((board * 2654435761) >>> 0) % 7) / 7 * 0.25 - 0.12 + (noise(board * 5.3, fy * 1.6, seed + 1) - 0.5) * 0.4;
-          if (f > 0.82) t -= 0.14;
-          if (fy < 3.1) t -= 0.2; // under the rail's lip
-          c = shade(WOOD, t, x, y);
+          // painted boards, lit from the upper left, each a slightly different coat
+          let t = 0.66 + ((((board * 2654435761) >>> 0) % 5) / 5) * 0.14 - 0.07 + (noise(board * 5.3, fy * 1.6, seed + 1) - 0.5) * 0.22;
+          t += (5 - fy) * 0.035;
+          if (f > 0.84) t -= 0.16;
+          if (fy < 2.9) t -= 0.18; // under the rail's lip
+          c = shade(paint, t, x, y);
+          // the paint wears through to bare wood here and there
+          if (noise(fx * 1.4, fy * 2.2, seed + 2) > 0.8) c = mix(c, shade(WOOD, 0.5, x, y), 0.6);
         }
       }
       hi.set(x, y, c);
     }
   }
   const out = downsample(hi, K);
-  grade(out, seed, 0.4);
+  grade(out, seed, 0.25);
   return out;
 }
