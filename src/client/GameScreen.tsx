@@ -3,6 +3,7 @@ import { startAmbience, stopAmbience } from "./audio.ts";
 import { BoardView } from "./BoardView.tsx";
 import type { BuildMode } from "./copy.ts";
 import { GameOver } from "./GameOver.tsx";
+import { TopStrip } from "./TopStrip.tsx";
 import { BuildPanel, Hud, OfferPanel, offerShownTo, ResourceStrip } from "./Hud.tsx";
 import { projectStateFor } from "../core/view.ts";
 import { whoseTurn } from "../ai/bot.ts";
@@ -111,6 +112,11 @@ export function TableLayout({
   };
 
   const chooseBuild = (mode: BuildMode) => setBuildMode((prev) => (prev === mode ? null : mode));
+  // Close the build popover in the same update, so a quick tap from it to the table never races it.
+  const openSheet = () => {
+    setBuildOpen(false);
+    setSheet(true);
+  };
 
   const you = view.players.find((p) => p.isYou);
   const resources = you?.resources ?? emptyResources();
@@ -120,13 +126,14 @@ export function TableLayout({
   const primary = roll
     ? { label: "Rolar dados", run: () => dispatch(roll) }
     : discardPending
-      ? { label: "Descartar", run: () => setSheet(true) }
+      ? { label: "Descartar", run: openSheet }
       : end
         ? { label: "Encerrar turno", run: () => dispatch(end) }
         : null;
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#0a1c26] md:flex-row">
+      <TopStrip view={view} />
       <div className="relative min-h-0 min-w-0 flex-1">
         <BoardView
           view={view}
@@ -181,7 +188,7 @@ export function TableLayout({
               Construir
             </Button>
           </PopoverTrigger>
-          <PopoverContent side="top" className="w-64">
+          <PopoverContent side="top" className="w-64" onCloseAutoFocus={(event) => event.preventDefault()}>
             <BuildPanel
               legal={view.legal}
               buildMode={buildMode}
@@ -196,7 +203,7 @@ export function TableLayout({
             />
           </PopoverContent>
         </Popover>
-        <Button variant="secondary" className="h-11 px-2 text-xs" onClick={() => setSheet(true)}>
+        <Button variant="secondary" className="h-11 px-2 text-xs" onClick={openSheet}>
           Mesa
         </Button>
       </div>
