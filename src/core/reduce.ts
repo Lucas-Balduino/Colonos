@@ -352,6 +352,8 @@ function apply(state: GameState, action: Action): void {
         state.phase.remaining -= 1;
         if (state.phase.remaining <= 0) state.phase = { type: state.phase.after };
         log(state, `${p.name} construiu uma estrada grátis.`, p.id);
+        // A free road can take the longest road and win on the spot.
+        finishIfWon(state, p);
         return;
       }
       throw new RuleError("phase", "Use BUILD_ROAD no turno principal.");
