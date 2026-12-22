@@ -10,6 +10,16 @@ Fan game of Catan's base rules in pixel art. Vite + React 19 + TypeScript + Tail
 - `npm run art` — redraws the HUD icons, cards and dice (painted with the piece modeler, no outlines), the board pieces (houses, cities and their two frames, ghosts, number token, pier, boat, road tiles from `src/art/pieces.ts`), the sea tile and the lobby poster (`scripts/art/`, seeded). Pass a folder to also get zoomed contact sheets. It never touches `robber-0/1.png`.
 - Dev scenes: `/?cena=fundacao|turno|construir|ladrao-dois-vizinhos|cartas|porto|troca|descarte|fim`.
 
+## Testar no celular
+
+Phone and computer on the same Wi-Fi or router:
+
+1. `npm run build`, then `npm start`: page and `/ws` together on 43123, the build to judge speed with. `npm run dev` also answers on the network (Vite listens on every address and proxies `/ws`), but it is slower and is the one with `?cena=`.
+2. Find the LAN address on Windows with `ipconfig`: "Endereço IPv4" of the Ethernet or Wi-Fi adapter, usually `192.168.x.x`. Vite also prints it as "Network"; skip VPN and virtual adapters.
+3. On the phone open `http://<address>:43123`. If it does not load, allow Node.js in the Windows firewall for the current network profile.
+
+Room links copy the address in the browser, so whoever creates a room must open the game by the LAN address, not `localhost`. The user's checklist is `docs/teste-celular.md`. `COLONOS_PORT` and `WS_PORT` move the two dev servers, to run a second checkout.
+
 ## Layout
 
 - `src/core` — pure rules. `reduce(state, action)` validates shape (`validate.ts`) then rules. Never trust actions: they arrive as raw JSON from the server.
@@ -27,9 +37,10 @@ Fan game of Catan's base rules in pixel art. Vite + React 19 + TypeScript + Tail
 - Roads are drawn as planks in the owner's color. Build targets: parchment dashes (roads) and rings (intersections).
 - Camera frames the land plus docks, not the sea. On an upright phone the width binds, so it frames the land plus the dock plaques that reach past its west and east coasts (`sideFrame`), not a dock band all around.
 - On a phone a thin strip on top (`TopStrip.tsx`) always shows whose turn it is, the last roll and everyone's points (yours with the hidden +N); the rest lives in the "Mesa" sheet.
-- The island is one painted world, not tiles: `src/art/world.ts` paints it per map in a Web Worker (`useIslandArt`), 2 texels per world pixel. Biome borders wobble and blend, the coast has its own outline (it only grows past the hexes, so coastal corners stay on land), earth strata show under the south shore, and trees or peaks may lean over neighbors. Props keep clear of the token, corners and road lines. Panels and buttons are blocks with a band of earth under them (`.wood-panel`, `.pixel-btn`).
+- The island is one painted world, not tiles: `src/art/world.ts` paints it per map in Web Workers (`useIslandArt`), 2 texels per world pixel. Biome borders wobble and blend, the coast has its own outline (it only grows past the hexes, so coastal corners stay on land), earth strata show under the south shore, and trees or peaks may lean over neighbors. Props keep clear of the token, corners and road lines. Panels and buttons are blocks with a band of earth under them (`.wood-panel`, `.pixel-btn`).
 - Icons are 16 px, cards 24x34 and dice 18x18 at native size: show them only at 1x or 2x so pixels stay crisp.
 - **The robber (`robber-0/1.png`) is the style reference for the whole game** and is never regenerated. Everything on the board follows it: one texel per world pixel, painted large and averaged down (so nearly every pixel is its own color), volume lit from the upper left, hard edges with no outline, muted earth colors, warm lantern glows, and a two-frame idle on the robber's beat (`useIdleBeat`). Pieces are modeled as small 2:1 volumes in `src/art/sculpt.ts`; frame two is `name-1.png`.
+- The paint is the slowest wait, so it is shared: `src/client/island-paint.ts` splits the ground pass into bands over 1 to 4 workers, and the lobby starts the likely map early (the saved match's, then the chosen one, whose seed is drawn when the lobby opens). If workers fail or go silent, the page paints by itself. `tests/island-paint.test.ts` pins the pixels by hash: a speed-up must not change them.
 - The island is painted at 2 texels per world pixel with smooth tones (`tone`, not ordered dither), then downsampled to one and graded (`grade`: cooler violet shadows, warmer lights, per-pixel grain).
 - The table plays a soft sea ambience (WebAudio noise plus distant gulls) that starts on the first tap; the speaker button over the zoom controls mutes all sound and is remembered (`colonos-mute`).
 - Each player's longest road is in the public view (`roadLength`) and shown in the player list.

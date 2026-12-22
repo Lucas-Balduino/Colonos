@@ -9,7 +9,7 @@ import { projectStateFor } from "../src/core/view.ts";
 // The board itself is Pixi; only the DOM around it matters here.
 vi.mock("@pixi/react", () => ({ Application: () => null, extend: () => {}, useTick: () => {} }));
 vi.mock("../src/client/preload.ts", () => ({ preloadSprites: () => new Promise(() => {}) }));
-vi.mock("../src/client/useIslandArt.ts", () => ({ useIslandArt: () => null }));
+vi.mock("../src/client/useIslandArt.ts", () => ({ useIslandArt: () => ({ art: null, progress: 0 }) }));
 
 const { BoardView } = await import("../src/client/BoardView.tsx");
 

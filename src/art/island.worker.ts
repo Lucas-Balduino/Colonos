@@ -4,13 +4,11 @@ import { paintGround, paintIsland, type GroundBand } from "./world.ts";
 
 /**
  * Island jobs. "ground" paints a band of rows (several workers share the
- * slowest pass); "finish" adds cliff, props and grade over the bands; "all"
- * does everything in one go. Every route gives the same pixels.
+ * slowest pass); "finish" adds cliff, props and grade over the bands.
  */
 export type IslandJob =
   | { job: "ground"; board: Board; scale: number; y0: number; y1: number }
-  | { job: "finish"; board: Board; scale: number; bands: GroundBand[] }
-  | { job: "all"; board: Board; scale: number };
+  | { job: "finish"; board: Board; scale: number; bands: GroundBand[] };
 
 const post = (msg: unknown, transfer: Transferable[]) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
 
@@ -21,7 +19,7 @@ self.onmessage = (event: MessageEvent<IslandJob>) => {
     post(band, [band.data.buffer, band.land.buffer]);
     return;
   }
-  const art = paintIsland(m.board, m.scale, m.job === "finish" ? m.bands : undefined);
+  const art = paintIsland(m.board, m.scale, m.bands);
   const data = art.raster.data;
   post({ data, w: art.raster.w, h: art.raster.h, x: art.x, y: art.y, scale: art.scale }, [data.buffer]);
 };

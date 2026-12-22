@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
+import { createGame } from "../core/reduce.ts";
 import type { CreateGameOptions, GameState } from "../core/types.ts";
 import { isMuted, setMuted, sfx } from "./audio.ts";
 import { readSoloSave } from "./solo-save.ts";
@@ -38,6 +39,8 @@ export function Lobby({
   const [more, setMore] = useState<"none" | "hotseat" | "web">("none");
   const [saved] = useState(() => readSoloSave());
   const [room] = useState(() => readNetSession());
+  // Drawn when the lobby opens, so a random map is known (and painted) before the match starts.
+  const [seed] = useState(() => Date.now() >>> 0);
 
   useEffect(() => {
     try {
@@ -47,14 +50,15 @@ export function Lobby({
     }
   }, [name]);
 
-  // Warm the board sprites while people pick seats; Pixi stays out of the lobby's own chunk.
+  // Warm the board sprites and the table's chunk while people pick seats; Pixi stays out of the lobby's own chunk.
   useEffect(() => {
     void import("./preload.ts").then((m) => m.preloadSprites());
+    void import("./GameScreen.tsx").catch(() => undefined);
   }, []);
 
   const solo = (): CreateGameOptions => ({
     setup,
-    seed: Date.now() >>> 0,
+    seed,
     shuffleOrder: true,
     players: [
       { id: "p1", name, color: COLORS[0]!, isBot: false },
@@ -64,9 +68,25 @@ export function Lobby({
     ],
   });
 
+  // Painting the island is the slowest wait: start with the saved match's map, then the chosen one.
+  useEffect(() => {
+    let live = true;
+    void import("./island-paint.ts")
+      .then(async ({ startPaint }) => {
+        if (saved) await startPaint(saved.state.board).promise;
+        if (live) startPaint(createGame(solo()).board);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // the map depends only on these
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setup, seed, saved]);
+
   const hotseat = (): CreateGameOptions => ({
     setup,
-    seed: Date.now() >>> 0,
+    seed,
     shuffleOrder: true,
     players: ["Vermelho", "Azul", "Laranja", "Marfim"].slice(0, hotseats).map((n, i) => ({
       id: `p${i + 1}`,
