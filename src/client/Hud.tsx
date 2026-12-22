@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
 import { RESOURCES, RESOURCE_LABEL, countResources, emptyResources } from "../core/index.ts";
 import type { Action, DevCardType, Presence, PublicPlayerView, PublicView, Resource, ResourceMap, TradeOffer, TurnClock } from "../core/types.ts";
-import { CARD_SPRITE, CHIP_SPRITE, diceSprite, settlementSprite } from "./assets.ts";
+import { CARD_SPRITE, CHIP_SPRITE, diceSprite } from "./assets.ts";
 import { sfx } from "./audio.ts";
 import type { BuildMode } from "./copy.ts";
 import type { EventBatch } from "./fx/batch.ts";
@@ -12,9 +12,10 @@ import { HowToPlay } from "./HowToPlay.tsx";
 import { ClockBadge } from "./TurnClock.tsx";
 
 /**
- * The table tray. A scrolling middle (players, hand, cards, build, log) and a
- * fixed bottom with whatever needs an answer now (offers, discard, robbery)
- * above the turn buttons. Nothing important ever scrolls out of view.
+ * The table tray. A scrolling middle (players, hand with its development
+ * cards, build, log) and a fixed bottom with whatever needs an answer now
+ * (offers, discard, robbery) above the turn buttons. Laid out so the hand and
+ * any card you can play stay in view at 800x600 without scrolling.
  */
 export function Hud({
   view,
@@ -73,22 +74,23 @@ export function Hud({
         <TableHeader view={view} />
         <PlayerList view={view} />
         {you?.resources ? (
-          <HandPanel hand={shown} ratios={you.bankRatios} discard={discardNeed ? discard : null} onTap={tapCard} />
-        ) : null}
-        {you?.devCards && you.devCards.length > 0 ? (
-          <DevCards
-            cards={you.devCards}
-            legal={legal}
-            interactive={interactive}
-            onPlay={(type) => {
-              if (type === "yearOfPlenty") setPlentyOpen(true);
-              else if (type === "monopoly") setMonopolyOpen(true);
-              else {
-                const a = legal.find((x) => x.type === (type === "knight" ? "PLAY_KNIGHT" : "PLAY_ROAD_BUILDING"));
-                if (a) act(a);
-              }
-            }}
-          />
+          <HandPanel hand={shown} ratios={you.bankRatios} discard={discardNeed ? discard : null} onTap={tapCard}>
+            {you.devCards && you.devCards.length > 0 ? (
+              <DevCards
+                cards={you.devCards}
+                legal={legal}
+                interactive={interactive}
+                onPlay={(type) => {
+                  if (type === "yearOfPlenty") setPlentyOpen(true);
+                  else if (type === "monopoly") setMonopolyOpen(true);
+                  else {
+                    const a = legal.find((x) => x.type === (type === "knight" ? "PLAY_KNIGHT" : "PLAY_ROAD_BUILDING"));
+                    if (a) act(a);
+                  }
+                }}
+              />
+            ) : null}
+          </HandPanel>
         ) : null}
         <BuildPanel legal={legal} buildMode={buildMode} onBuildMode={onBuildMode} onBuy={(a) => act(a)} />
         <GameLog view={view} />
@@ -126,10 +128,10 @@ export function Hud({
 
 function TableHeader({ view }: { view: PublicView }) {
   return (
-    <div className="wood-panel flex items-center justify-between gap-2 px-3 py-2">
-      <div>
-        <p className="text-gold text-[10px] tracking-[0.24em] uppercase">Ilha das Lanternas</p>
-        <p className="text-muted-foreground text-[11px]">{view.turnNumber > 0 ? `Rodada ${view.turnNumber}` : "Fundação"}</p>
+    <div className="wood-panel flex items-center justify-between gap-2 px-3 py-1.5">
+      <div className="min-w-0">
+        <p className="text-gold truncate text-[10px] tracking-[0.12em] uppercase">Ilha das Lanternas</p>
+        <p className="text-muted-foreground text-[11px] leading-tight">{view.turnNumber > 0 ? `Rodada ${view.turnNumber}` : "Fundação"}</p>
       </div>
       <div className="flex items-center gap-2">
         <DicePair dice={view.dice} />
@@ -153,7 +155,7 @@ function DicePair({ dice }: { dice: [number, number] | null }) {
 
 function PlayerList({ view }: { view: PublicView }) {
   return (
-    <div className="flex flex-col gap-2">
+    <ul className="wood-panel grid grid-cols-2 gap-1 p-1.5" aria-label="Jogadores">
       {view.players.map((p) => (
         <PlayerRow
           key={p.id}
@@ -166,10 +168,15 @@ function PlayerList({ view }: { view: PublicView }) {
           clock={view.clock?.playerId === p.id ? view.clock : undefined}
         />
       ))}
-    </div>
+    </ul>
   );
 }
 
+/**
+ * One player in a small block of a two-column grid: name and points on top,
+ * then cards, then knights and road. A bonus shows as a gold "+2" on the stat
+ * that earns it.
+ */
 function PlayerRow({
   player,
   current,
@@ -187,54 +194,54 @@ function PlayerRow({
   presence?: Presence;
   clock?: TurnClock;
 }) {
-  const nameColor = player.color === "#e8e0d0" ? "#f4e8c8" : player.color;
+  const nameColor = player.color === "#e8e0d0" ? "#f4e8c8" : `color-mix(in srgb, ${player.color} 78%, white)`;
+  const lit = current || winner;
+  const tag =
+    presence === "away" ? "reconectando…" : presence === "autopilot" ? "bot no lugar" : player.isBot ? "bot" : null;
   return (
-    <div
-      className={`wood-panel flex items-center gap-2 px-2 py-1.5 ${current ? "" : "opacity-80"}`}
-      style={{ borderColor: current || winner ? "#d4a017" : player.color }}
+    <li
+      className={`flex min-w-0 gap-1.5 border-2 px-1 py-0.5 ${lit ? "" : "opacity-85"}`}
+      style={{
+        borderColor: lit ? "#d4a017" : "#1a1520",
+        background: lit ? "rgb(212 160 23 / 0.14)" : "rgb(26 21 32 / 0.4)",
+      }}
     >
-      <span className="grid size-8 shrink-0 place-items-center" style={{ background: `${player.color}33` }}>
-        <img src={settlementSprite(player.color)} alt="" className="h-7 w-auto" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5 text-sm leading-tight">
+      <span className="mt-1 size-3 shrink-0 border-2 border-[#1a1520]" style={{ background: player.color }} />
+      <div className="min-w-0 flex-1 text-[10px] leading-tight">
+        <p className="flex items-center gap-1 text-xs leading-tight">
           <span className="truncate font-semibold" style={{ color: nameColor }}>
             {player.isYou ? "Você" : player.name}
           </span>
-          {player.isBot ? <span className="text-muted-foreground text-[10px]">bot</span> : null}
-          {presence === "away" ? <span className="text-[10px] text-[#e0b33a]">reconectando…</span> : null}
-          {presence === "autopilot" ? <span className="text-[10px] text-[#e0b33a]">bot no lugar</span> : null}
-          {current ? <span className="gold-ribbon px-1 text-[9px] leading-tight">VEZ</span> : null}
+          {tag ? <span className={`shrink-0 text-[10px] ${presence === "away" || presence === "autopilot" ? "text-[#e0b33a]" : "text-muted-foreground"}`}>{tag}</span> : null}
+          {current ? <span className="gold-ribbon shrink-0 px-0.5 text-[8px] leading-tight">VEZ</span> : null}
           {clock ? <ClockBadge clock={clock} /> : null}
         </p>
-        <p className="text-muted-foreground flex flex-wrap gap-x-2 text-[11px] leading-tight">
-          <span>
-            {player.resourceCount} {player.resourceCount === 1 ? "carta" : "cartas"}
+        <p className="text-muted-foreground truncate">
+          {player.resourceCount} {player.resourceCount === 1 ? "carta" : "cartas"} · {player.devCount} desenv.
+        </p>
+        <p className="text-muted-foreground truncate">
+          <span className={army ? "text-[#e0b33a]" : undefined} title={army ? "Maior exército: +2 pontos." : undefined}>
+            {player.knightsPlayed} cav.{army ? " +2" : ""}
           </span>
-          <span>{player.devCount} desenv.</span>
-          <span className={army ? "text-[#e0b33a]" : undefined}>{player.knightsPlayed} cav.</span>
-          <span className={longest ? "text-[#e0b33a]" : undefined} title="Estrada contínua mais longa. Com 5 ou mais, vale a maior estrada.">
+          {" · "}
+          <span
+            className={longest ? "text-[#e0b33a]" : undefined}
+            title={longest ? "Maior estrada: +2 pontos." : "Estrada contínua mais longa. Com 5 ou mais, vale a maior estrada."}
+          >
             estrada {player.roadLength}
+            {longest ? " +2" : ""}
           </span>
         </p>
-        {longest || army ? (
-          <p className="text-[10px] leading-tight text-[#e0b33a]">
-            {[longest ? "Maior estrada +2" : null, army ? "Maior exército +2" : null].filter(Boolean).join(" · ")}
-          </p>
+      </div>
+      <p className="text-gold shrink-0 text-right text-lg leading-none" aria-label={`${player.publicVp} pontos`}>
+        {player.publicVp}
+        {player.hiddenVp ? (
+          <span className="block text-[10px]" title="Cartas de ponto escondidas: só você vê, contam no fim.">
+            +{player.hiddenVp}
+          </span>
         ) : null}
-      </div>
-      <div className="shrink-0 text-right">
-        <p className="text-gold text-xl leading-none">
-          {player.publicVp}
-          {player.hiddenVp ? (
-            <span className="ml-0.5 text-xs" title="Cartas de ponto escondidas: só você vê, contam no fim.">
-              +{player.hiddenVp}
-            </span>
-          ) : null}
-        </p>
-        <p className="text-muted-foreground text-[9px] uppercase">pontos</p>
-      </div>
-    </div>
+      </p>
+    </li>
   );
 }
 
@@ -245,11 +252,13 @@ function HandPanel({
   ratios,
   discard,
   onTap,
+  children,
 }: {
   hand: ResourceMap;
   ratios?: Record<Resource, 2 | 3 | 4>;
   discard: ResourceMap | null;
   onTap: (r: Resource) => void;
+  children?: ReactNode;
 }) {
   const total = countResources(hand);
   return (
@@ -289,6 +298,7 @@ function HandPanel({
           );
         })}
       </div>
+      {children}
     </div>
   );
 }
@@ -307,6 +317,13 @@ const DEV_ACTION: Partial<Record<DevCardType, Action["type"]>> = {
   yearOfPlenty: "PLAY_YEAR_OF_PLENTY",
   monopoly: "PLAY_MONOPOLY",
 };
+
+/** Cards you can play come first, the knight leading; victory points last. */
+function devRank(type: DevCardType, ready: number): number {
+  if (type === "victory") return 3;
+  if (ready === 0) return 2;
+  return type === "knight" ? 0 : 1;
+}
 
 function DevCards({
   cards,
@@ -327,10 +344,10 @@ function DevCards({
     groups.set(c.type, g);
   }
   return (
-    <div className="wood-panel grass-lip p-2 pt-3">
-      <p className="mb-1.5 text-xs">Cartas de desenvolvimento</p>
-      <div className="flex flex-col gap-1">
-        {[...groups.entries()].map(([type, g]) => {
+    <div className="mt-2 border-t-2 border-[#1a1520]/60 pt-1.5">
+      <p className="text-muted-foreground mb-1 text-[10px] uppercase">Desenvolvimento</p>
+      <div className="grid grid-cols-2 gap-1">
+        {[...groups.entries()].sort(([a, ga], [b, gb]) => devRank(a, ga.ready) - devRank(b, gb.ready)).map(([type, g]) => {
           const actionType = DEV_ACTION[type];
           const can = interactive && actionType ? legal.some((a) => a.type === actionType) : false;
           const note =
@@ -347,16 +364,16 @@ function DevCards({
               type="button"
               disabled={!can}
               onClick={() => onPlay(type)}
-              className={`pixel-btn flex items-center gap-2 px-2 py-1 text-left ${can ? "bg-primary text-primary-foreground" : "bg-secondary"}`}
+              className={`pixel-btn flex min-w-0 items-center gap-1.5 px-1 py-0.5 text-left ${can ? "bg-primary text-primary-foreground" : "bg-secondary"}`}
               title={DEV_INFO[type].hint}
             >
-              <img src={CARD_SPRITE[type]} alt="" className="pixelated h-[34px] w-6" />
+              <img src={CARD_SPRITE[type]} alt="" className="pixelated h-[34px] w-6 shrink-0" />
               <span className="min-w-0 flex-1">
                 <span className="block text-xs leading-tight">
                   {DEV_INFO[type].name}
                   {g.total > 1 ? ` ×${g.total}` : ""}
                 </span>
-                <span className={`block text-[10px] leading-tight ${can ? "" : "text-muted-foreground"}`}>{note}</span>
+                <span className={`block text-[9px] leading-tight ${can ? "" : "text-muted-foreground"}`}>{note}</span>
               </span>
             </button>
           );

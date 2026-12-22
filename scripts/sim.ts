@@ -8,7 +8,9 @@ const games = Number(process.argv[2] ?? 50);
 const rounds: number[] = [];
 const wins = new Map<number, number>();
 const winsByPlayer = new Map<number, number>();
-const robbed = [0, 0, 0, 0];
+// Split by board: on the fixed beginner board every game opens the same way
+// (identical deterministic bots), so its robberies follow those fixed spots.
+const robbed = { random: [0, 0, 0, 0], beginner: [0, 0, 0, 0] };
 let trades = 0;
 let offers = 0;
 let repeats = 0;
@@ -29,9 +31,10 @@ function invariants(s: GameState): string | null {
 }
 
 for (let g = 1; g <= games; g++) {
+  const setup = g % 2 ? "random" : "beginner";
   let s = createGame({
     seed: g * 7919,
-    setup: g % 2 ? "random" : "beginner",
+    setup,
     shuffleOrder: true,
     players: [0, 1, 2, 3].map((i) => ({ name: `Bot${i}`, color: "", isBot: true })),
   });
@@ -46,7 +49,7 @@ for (let g = 1; g <= games; g++) {
       if ((s.turnOffers ?? []).some((o) => same(o.give, a.give) && same(o.want, a.want))) repeats++;
     }
     const victim = a.type === "STEAL" ? a.from : a.type === "MOVE_ROBBER" ? a.stealFrom : undefined;
-    if (victim) robbed[s.players.findIndex((p) => p.id === victim)]! += 1;
+    if (victim) robbed[setup][s.players.findIndex((p) => p.id === victim)]! += 1;
     const r = reduce(s, a);
     if (!r.ok) { console.log(`jogo ${g}: ação ilegal ${a.type}: ${r.error.message}`); failures++; break; }
     s = r.state;
@@ -67,6 +70,7 @@ const median = rounds[Math.floor(rounds.length / 2)];
 console.log(`${rounds.length}/${games} terminaram. Rodadas: mediana ${median}, mín ${rounds[0]}, máx ${rounds.at(-1)}`);
 const per = (m: Map<number, number>) => [0, 1, 2, 3].map((i) => m.get(i) ?? 0).join(" / ");
 console.log(`Vitórias por posição na ordem: ${per(wins)}. Por jogador: ${per(winsByPlayer)}`);
-console.log(`Roubos sofridos por posição: ${robbed.join(" / ")}`);
+const both = [0, 1, 2, 3].map((i) => robbed.random[i]! + robbed.beginner[i]!);
+console.log(`Roubos sofridos por posição: ${both.join(" / ")} (mapa aleatório ${robbed.random.join(" / ")}, mapa inicial ${robbed.beginner.join(" / ")})`);
 console.log(`Trocas entre jogadores: ${trades}. Ofertas: ${offers}, repetidas no mesmo turno: ${repeats}`);
 process.exit(failures ? 1 : 0);

@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import type { CreateGameOptions, GameState } from "../core/types.ts";
 import { isMuted, setMuted, sfx } from "./audio.ts";
-import { preloadSprites } from "./preload.ts";
 import { readSoloSave } from "./solo-save.ts";
 import { readNetSession, type NetSession } from "./useNetGame.ts";
 
@@ -48,8 +47,9 @@ export function Lobby({
     }
   }, [name]);
 
+  // Warm the board sprites while people pick seats; Pixi stays out of the lobby's own chunk.
   useEffect(() => {
-    preloadSprites();
+    void import("./preload.ts").then((m) => m.preloadSprites());
   }, []);
 
   const solo = (): CreateGameOptions => ({

@@ -956,7 +956,7 @@ export function BoardView({
             ? "Escolha de quem roubar: toque numa casa vizinha ao ladrão."
             : buildMode
               ? buildModeCopy(buildMode)
-              : phaseCopy(view.phase, yourTurn && interactive)}
+              : phaseCopy(view.phase, yourTurn && interactive, view.legal.some((a) => a.type === "PLAY_KNIGHT"))}
           {armed ? (
             <span className="mt-0.5 block">Toque de novo para confirmar</span>
           ) : settleTargets.size + cityTargets.size + roadTargets.size + robberTargets.size > 0 ? (

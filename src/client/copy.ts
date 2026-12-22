@@ -16,7 +16,11 @@ export const RESOURCE_SHORT: Record<string, string> = {
   ore: "MI",
 };
 
-export function phaseCopy(phase: Phase, yourTurn: boolean): string {
+/**
+ * The hint for the current phase. `knightReady` says whether the player holds
+ * a knight they may play now; only then does the roll hint mention it.
+ */
+export function phaseCopy(phase: Phase, yourTurn: boolean, knightReady = false): string {
   switch (phase.type) {
     case "setupSettlement":
       return yourTurn
@@ -25,7 +29,8 @@ export function phaseCopy(phase: Phase, yourTurn: boolean): string {
     case "setupRoad":
       return yourTurn ? "Ligue uma estrada à aldeia recém-fundada." : "Aguardando a estrada inicial…";
     case "roll":
-      return yourTurn ? "Role os dados (ou jogue um cavaleiro)." : "Esperando a rolagem…";
+      if (!yourTurn) return "Esperando a rolagem…";
+      return knightReady ? "Role os dados ou jogue o cavaleiro antes." : "Role os dados.";
     case "discard":
       return "Um 7! Quem tem mais de 7 cartas descarta a metade.";
     case "moveRobber":
