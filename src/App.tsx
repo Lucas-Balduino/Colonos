@@ -1,13 +1,27 @@
-import { useState } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner.tsx";
 import { Lobby } from "./client/Lobby.tsx";
-import { GameScreen } from "./client/GameScreen.tsx";
-import { NetMatch } from "./client/NetMatch.tsx";
 import { readNetSession, type NetIntent } from "./client/useNetGame.ts";
 import { useLocalGame } from "./client/useLocalGame.ts";
 import { buildScenario, isScenarioName, type ScenarioName } from "./dev/scenarios.ts";
 import { clearSoloSave } from "./client/solo-save.ts";
 import type { CreateGameOptions, GameState } from "./core/types.ts";
+
+// The table (Pixi board, HUD) is its own chunk, so the lobby shows up first.
+const GameScreen = lazy(() => import("./client/GameScreen.tsx").then((m) => ({ default: m.GameScreen })));
+const NetMatch = lazy(() => import("./client/NetMatch.tsx").then((m) => ({ default: m.NetMatch })));
+
+function TableLoading({ children }: { children: ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="text-parchment grid h-dvh place-items-center bg-[#0a1c26] text-sm">Abrindo a mesa...</div>
+      }
+    >
+      {children}
+    </Suspense>
+  );
+}
 
 type LocalScreen = {
   kind: "local";
@@ -78,37 +92,39 @@ export default function App() {
           joinCode={linkCode}
         />
       ) : null}
-      {screen.kind === "local" ? (
-        <LocalMatch
-          key={screen.id}
-          opts={screen.opts}
-          viewerId={screen.viewerId}
-          hotseat={screen.hotseat}
-          initial={screen.initial}
-          persist={screen.persist}
-          onLeave={() => setScreen({ kind: "lobby" })}
-          onReplay={() =>
-            setScreen({
-              ...screen,
-              id: screen.id + 1,
-              initial: undefined,
-              opts: { ...screen.opts, seed: (Date.now() >>> 0) || 1 },
-            })
-          }
-        />
-      ) : null}
-      {screen.kind === "net" ? (
-        <NetMatch key={screen.id} intent={screen.intent} onLeave={() => setScreen({ kind: "lobby" })} />
-      ) : null}
-      {screen.kind === "scene" ? (
-        <SceneMatch
-          name={screen.name}
-          onLeave={() => {
-            window.history.replaceState({}, "", window.location.pathname);
-            setScreen({ kind: "lobby" });
-          }}
-        />
-      ) : null}
+      <TableLoading>
+        {screen.kind === "local" ? (
+          <LocalMatch
+            key={screen.id}
+            opts={screen.opts}
+            viewerId={screen.viewerId}
+            hotseat={screen.hotseat}
+            initial={screen.initial}
+            persist={screen.persist}
+            onLeave={() => setScreen({ kind: "lobby" })}
+            onReplay={() =>
+              setScreen({
+                ...screen,
+                id: screen.id + 1,
+                initial: undefined,
+                opts: { ...screen.opts, seed: (Date.now() >>> 0) || 1 },
+              })
+            }
+          />
+        ) : null}
+        {screen.kind === "net" ? (
+          <NetMatch key={screen.id} intent={screen.intent} onLeave={() => setScreen({ kind: "lobby" })} />
+        ) : null}
+        {screen.kind === "scene" ? (
+          <SceneMatch
+            name={screen.name}
+            onLeave={() => {
+              window.history.replaceState({}, "", window.location.pathname);
+              setScreen({ kind: "lobby" });
+            }}
+          />
+        ) : null}
+      </TableLoading>
       <Toaster />
     </>
   );

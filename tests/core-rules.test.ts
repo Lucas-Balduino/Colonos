@@ -293,6 +293,31 @@ describe("cartas de desenvolvimento antes de rolar", () => {
     }
     expect(r.phase.type).toBe("roll");
   });
+
+  it("estrada grátis que dá a maior estrada vence na hora", () => {
+    const s = mainPhase();
+    const p = s.players[0]!;
+    const { edges, vertices } = pathOfEdges(s.board, 5);
+    giveRoads(s, "p1", edges.slice(0, 4));
+    p.roadsLeft -= 4;
+    // 4 cities (8) away from the road; longest road (+2) makes 10.
+    const picks: string[] = [];
+    for (const v of Object.values(s.board.vertices)) {
+      if (vertices.includes(v.id) || v.neighbors.some((n) => vertices.includes(n))) continue;
+      if (picks.every((id) => id !== v.id && !s.board.vertices[id]!.neighbors.includes(v.id))) picks.push(v.id);
+      if (picks.length === 4) break;
+    }
+    for (const id of picks) {
+      s.board.vertices[id]!.building = { type: "city", owner: "p1" };
+      p.cities.push(id);
+    }
+    p.citiesLeft = 0;
+    p.devCards = [{ type: "roadBuilding", playable: true }];
+    let r = must(s, { type: "PLAY_ROAD_BUILDING", playerId: "p1" });
+    r = must(r, { type: "PLACE_ROAD", playerId: "p1", edgeId: edges[4]! });
+    expect(r.longestRoadPlayerId).toBe("p1");
+    expect(r.phase).toEqual({ type: "gameOver", winner: "p1" });
+  });
 });
 
 describe("troca entre jogadores", () => {
