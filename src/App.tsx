@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner.tsx";
 import { Lobby } from "./client/Lobby.tsx";
+import { ONLINE } from "./client/online.ts";
 import { readNetSession, type NetIntent } from "./client/useNetGame.ts";
 import { useLocalGame } from "./client/useLocalGame.ts";
 import { buildScenario, isScenarioName, type ScenarioName } from "./dev/scenarios.ts";
@@ -47,6 +48,7 @@ function sceneFromUrl(): ScenarioName | null {
 
 /** `?sala=CODE`: our own seat comes back; anyone else gets the join form filled in. */
 function roomFromUrl(): string | null {
+  if (!ONLINE) return null;
   const code = new URLSearchParams(window.location.search).get("sala")?.toUpperCase() ?? null;
   return code && /^[A-Z2-9]{6}$/.test(code) ? code : null;
 }

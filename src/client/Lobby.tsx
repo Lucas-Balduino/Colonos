@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input.tsx";
 import { createGame } from "../core/reduce.ts";
 import type { CreateGameOptions, GameState } from "../core/types.ts";
 import { isMuted, setMuted, sfx } from "./audio.ts";
+import { ONLINE } from "./online.ts";
 import { readSoloSave } from "./solo-save.ts";
 import { readNetSession, type NetSession } from "./useNetGame.ts";
 
@@ -38,7 +39,7 @@ export function Lobby({
   const [mute, setMute] = useState(isMuted());
   const [more, setMore] = useState<"none" | "hotseat" | "web">("none");
   const [saved] = useState(() => readSoloSave());
-  const [room] = useState(() => readNetSession());
+  const [room] = useState(() => (ONLINE ? readNetSession() : null));
   // Drawn when the lobby opens, so a random map is known (and painted) before the match starts.
   const [seed] = useState(() => Date.now() >>> 0);
 
@@ -215,13 +216,15 @@ export function Lobby({
           >
             Mesmo computador
           </Button>
-          <Button
-            variant={more === "web" ? "default" : "secondary"}
-            className="flex-1"
-            onClick={() => setMore(more === "web" ? "none" : "web")}
-          >
-            Sala na web
-          </Button>
+          {ONLINE ? (
+            <Button
+              variant={more === "web" ? "default" : "secondary"}
+              className="flex-1"
+              onClick={() => setMore(more === "web" ? "none" : "web")}
+            >
+              Sala na web
+            </Button>
+          ) : null}
         </div>
 
         {more === "hotseat" ? (

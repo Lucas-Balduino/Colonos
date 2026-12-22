@@ -20,6 +20,10 @@ Phone and computer on the same Wi-Fi or router:
 
 Room links copy the address in the browser, so whoever creates a room must open the game by the LAN address, not `localhost`. The user's checklist is `docs/teste-celular.md`. `COLONOS_PORT` and `WS_PORT` move the two dev servers, to run a second checkout.
 
+## Vercel (solo only)
+
+`vercel.json` builds the static client with `VITE_ONLINE=0`, which hides the web rooms (`src/client/online.ts`): rooms live in one server's memory, so online play needs an always-on host running `npm start`.
+
 ## Layout
 
 - `src/core` — pure rules. `reduce(state, action)` validates shape (`validate.ts`) then rules. Never trust actions: they arrive as raw JSON from the server.
