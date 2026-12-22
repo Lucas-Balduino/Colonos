@@ -2,5 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
   "buildCommand": "VITE_ONLINE=0 npm run build",
-  "outputDirectory": "dist"
+  "outputDirectory": "dist",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "colonos-swart\\.vercel\\.app" }],
+      "destination": "https://colonosgame.vercel.app/:path*",
+      "permanent": false
+    }
+  ]
 }
