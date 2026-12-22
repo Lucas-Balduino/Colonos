@@ -22,7 +22,7 @@ Room links copy the address in the browser, so whoever creates a room must open 
 
 ## Vercel (solo only)
 
-`vercel.json` builds the static client with `VITE_ONLINE=0`, which hides the web rooms (`src/client/online.ts`): rooms live in one server's memory, so online play needs an always-on host running `npm start`. Pushes to `main` publish to https://colonos-swart.vercel.app.
+`vercel.json` builds the static client with `VITE_ONLINE=0`, which hides the web rooms (`src/client/online.ts`): rooms live in one server's memory, so online play needs an always-on host running `npm start`. Pushes to `main` publish to https://colonosgame.vercel.app.
 
 ## Layout
 
