@@ -5,6 +5,12 @@
   "outputDirectory": "dist",
   "redirects": [
     {
+      "source": "/",
+      "has": [{ "type": "host", "value": "colonos-swart\\.vercel\\.app" }],
+      "destination": "https://colonosgame.vercel.app/",
+      "permanent": false
+    },
+    {
       "source": "/:path*",
       "has": [{ "type": "host", "value": "colonos-swart\\.vercel\\.app" }],
       "destination": "https://colonosgame.vercel.app/:path*",
