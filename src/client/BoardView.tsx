@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Application, extend } from "@pixi/react";
+import { extend } from "@pixi/react";
 import { LocateFixed, Minus, Plus, Volume2, VolumeX } from "lucide-react";
 import { Container, Graphics, Sprite, Text, Texture, TilingSprite } from "pixi.js";
 import type { Graphics as PixiGraphics } from "pixi.js";
@@ -21,6 +21,7 @@ import { FACTION_HEX, PALETTE, shade } from "./theme.ts";
 import { AnimClockProvider, animFrameNow, useAnimFrame, useIdleBeat } from "./anim-clock.tsx";
 import { PIECE_ANCHOR, ROAD_TILE, TOKEN_SIZE } from "../art/pieces.ts";
 import { buildModeCopy, phaseCopy, type BuildMode } from "./copy.ts";
+import { PixiStage } from "./PixiStage.tsx";
 import { preloadSprites } from "./preload.ts";
 import { useIslandArt, type IslandTexture } from "./useIslandArt.ts";
 import { FxLayer } from "./fx/FxLayer.tsx";
@@ -795,7 +796,7 @@ export function BoardView({
         onClearBuild?.();
       }}
     >
-      <Application resizeTo={host} background={0x134b6a} antialias={false} roundPixels preference="webgl">
+      <PixiStage resizeTo={host} background={0x134b6a} antialias={false} roundPixels preference="webgl">
         <AnimClockProvider>
         <pixiContainer x={size.w / 2 + pan.x + nudge} y={size.h / 2 + pan.y} scale={zoom}>
           <pixiContainer x={-camera.x} y={-camera.y}>
@@ -905,7 +906,7 @@ export function BoardView({
           </pixiContainer>
         </pixiContainer>
         </AnimClockProvider>
-      </Application>
+      </PixiStage>
       {/* The board captures the pointer on press; keep presses here so the buttons get their click. */}
       <div className="absolute right-3 bottom-3 z-10 flex flex-col gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
         <button

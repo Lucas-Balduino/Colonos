@@ -22,7 +22,7 @@ Room links copy the address in the browser, so whoever creates a room must open 
 
 ## Vercel (solo only)
 
-`vercel.json` builds the static client with `VITE_ONLINE=0`, which hides the web rooms (`src/client/online.ts`): rooms live in one server's memory, so online play needs an always-on host running `npm start`.
+`vercel.json` builds the static client with `VITE_ONLINE=0`, which hides the web rooms (`src/client/online.ts`): rooms live in one server's memory, so online play needs an always-on host running `npm start`. Pushes to `main` publish to https://colonos-swart.vercel.app.
 
 ## Layout
 
@@ -42,6 +42,7 @@ Room links copy the address in the browser, so whoever creates a room must open 
 - Camera frames the land plus docks, not the sea. On an upright phone the width binds, so it frames the land plus the dock plaques that reach past its west and east coasts (`sideFrame`), not a dock band all around.
 - On a phone a thin strip on top (`TopStrip.tsx`) always shows whose turn it is, the last roll and everyone's points (yours with the hidden +N); the rest lives in the "Mesa" sheet.
 - The island is one painted world, not tiles: `src/art/world.ts` paints it per map in Web Workers (`useIslandArt`), 2 texels per world pixel. Biome borders wobble and blend, the coast has its own outline (it only grows past the hexes, so coastal corners stay on land), earth strata show under the south shore, and trees or peaks may lean over neighbors. Props keep clear of the token, corners and road lines. Panels and buttons are blocks with a band of earth under them (`.wood-panel`, `.pixel-btn`).
+- Mount the board with `PixiStage`, never a bare `<Application>`: @pixi/react puts its first, empty frame back when Pixi starts last (slow first visit).
 - Icons are 16 px, cards 24x34 and dice 18x18 at native size: show them only at 1x or 2x so pixels stay crisp.
 - **The robber (`robber-0/1.png`) is the style reference for the whole game** and is never regenerated. Everything on the board follows it: one texel per world pixel, painted large and averaged down (so nearly every pixel is its own color), volume lit from the upper left, hard edges with no outline, muted earth colors, warm lantern glows, and a two-frame idle on the robber's beat (`useIdleBeat`). Pieces are modeled as small 2:1 volumes in `src/art/sculpt.ts`; frame two is `name-1.png`.
 - The paint is the slowest wait, so it is shared: `src/client/island-paint.ts` splits the ground pass into bands over 1 to 4 workers, and the lobby starts the likely map early (the saved match's, then the chosen one, whose seed is drawn when the lobby opens). If workers fail or go silent, the page paints by itself. `tests/island-paint.test.ts` pins the pixels by hash: a speed-up must not change them.

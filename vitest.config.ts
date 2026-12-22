@@ -11,6 +11,8 @@ export default defineConfig({
     },
   },
   test: {
+    // Node cannot load @pixi/react by itself: it imports a path without its extension.
+    server: { deps: { inline: ["@pixi/react"] } },
     include: ["tests/**/*.test.ts"],
     environment: "node",
   },
